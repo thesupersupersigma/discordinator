@@ -496,6 +496,38 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
     does it. Super asked a third time for a "deny" toggle (relabelling the
     slider to "Deny when…", with a warning); still not built, same reason.
 
+### 1.22 Task 06 built: how A–F work — 2026-12-01
+- **A. First question.** Every question/accusation/probe aimed at the account alerts while the channel isn't pausing
+  over it. Same person again = same banner. A pause replaces it. "Pause channel" is the channel kill switch.
+- **B. Debug echo** (`echo.ts`). Lines start with `-# [debug] `; that's also how the engine knows its own (works
+  across restarts, and when the gateway is faster than the REST answer). A message you type that starts like that is
+  ignored too. "Where it happens" needs to know the channel of a log line: an `AsyncLocalStorage` carries it, so no log
+  call had to change. Lines about no channel aren't posted in that mode, and the kill switch silences it.
+  - Crisis lines are redacted like under-18 ones (added): the echo shouldn't repeat someone's crisis in public.
+  - Level "info" = info and above, "all" = also messages and AI steps. A reply to a debug line counts as an ordinary
+    message: Discord's automatic ping for it is ignored.
+- **C. Own messages.** The nonce tells the AI's messages from hand-typed ones. Drafts sent by hand are the AI's. Ages the
+  owner repeats by hand are masked in runs. Only messages since the last start can be deleted from the log (500 kept).
+  - "Delete whole burst" also stops the part that isn't sent yet. Deleting a crisis message doesn't undo the hold.
+- **Data layout** (`data.ts`). Nothing to migrate: runs/ and media-cache/ already were in place. `DMCP_DATA` (tests and
+  mock) now points at all of data/, and `DMCP_MEDIA` is gone. Supersedes `data/profiles/` in 1.21.
+- **D + E. Profiles and notes** (`memory.ts`, `private.ts`). One pass per channel, 120 messages per request, both kinds
+  of notes in one JSON answer. At most the newest 500 messages per channel and refresh; the first read is the same.
+  **Both are off by default**: they send people's messages to a provider and cost money.
+  - Excluded topics are checked three times: told to the model, messages that hit a rule aren't given to it, and every
+    sentence it writes is checked again (hand edits of notes on people too). The rules are word lists that cut too much
+    on purpose: "daily", "class" or "kid" drop a sentence. They can't know that a nickname is a real name.
+  - That also cuts what the account claims about its own age, town or job, so notes can't keep those consistent.
+  - Nothing about being a bot/AI/human is kept, so a note can't tell the model to deny or claim anything.
+  - Notes on people have no dates. Server-wide hours come from message counts, not from the model.
+  - Under 18 = put on the don't-remember list (nothing says why), alert toggle or not, also when found in old messages.
+    Someone's name is also cut out of what was written about others. Run snapshots leave that list out.
+  - Paused or killed channels aren't read, nor DMs while "Answer DMs during runs" is off.
+- **F. Delete all data** (`wipe.ts`). Stops everything, waits up to 5 s for what's in the works, then empties data/.
+  Links in there are removed, not followed. The kill and don't-remember lists and paused channels are emptied too (they're
+  names of people); the dialog says so. "Reset settings" keeps the kill switch, and keys with their addresses.
+  Keys in environment variables come back with the next start. `config.backup.json` isn't the app's and isn't touched.
+
 ---
 
 ## 2. Under Consideration
@@ -636,6 +668,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (evening)**: Task 06 built (1.22): alert on the first bot question, debug echo, own messages in the log with
+  delete, server profiles, notes on people with a don't-remember list, Delete all data. Tested against the mock and in
+  headless Chrome only: no real Discord, no real summarizer model.
 
 - **2026-12-01 (afternoon)**: Task 06 extended: people notes (with limits +
   don't-remember list), Delete all data, per-server data folders, "go quiet"

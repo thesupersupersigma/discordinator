@@ -56,7 +56,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 ### Staying in control
 - **Kill switch** (top bar, or `Ctrl+Shift+K` while the panel is focused) stops the AI everywhere at once: queues are cleared and replies being written or typed are never sent. Only **Resume all** undoes it. Your drafts are kept.
 - **Per channel:** the stop icon on a watched channel. **Per person:** click them under **People** in the Experiment card; the AI never answers them and doesn't see what they write. All of these survive a restart.
-- **Asked if it's a bot?** The AI dodges without claiming to be human. If people keep asking (limits are in the **Alerts** card), it pauses in that channel and alerts you with a banner, a sound and a Windows notification: take over, or resume it.
+- **Asked if it's a bot?** The AI dodges without claiming to be human. You're alerted on the first question, with buttons to take over or pause (the channel keeps going until you do; can be turned off). If people keep asking (limits are in the **Alerts** card), it pauses in that channel and alerts you with a banner, a sound and a Windows notification: take over, or resume it.
 - **Alerts** for someone saying they're under 18, DMs during a run (when turned off) and replies the filter dropped. They only tell you; you decide.
 - A reply to a possible crisis message (self-harm, abuse, medical emergency) is never sent automatically. It waits in Drafts for you.
 
@@ -92,6 +92,23 @@ The AI can understand what people post. Everything is in the **Media** card: a m
 - If something can't be understood (too big, too long, expired, provider down), the reply goes out anyway and the log says why.
 - **Privacy:** people's voice messages and pictures are sent to the providers you picked. Transcripts and descriptions are kept in `data/media-cache/` on your PC (gitignored), the files themselves aren't. Delete the folder to forget them. Voice messages of people on your kill list, or in stopped channels, aren't transcribed.
 - Transcripts and descriptions go through the same crisis, under-18 and "is it a bot" checks as typed messages. When the model gets a picture directly, it's told to flag a possible crisis itself: you get an alert and nothing is sent.
+
+### Activity log
+Your own messages are blue: **AI sent** (two tints, alternating per reply) and **you sent** for what you type yourself, which runs log too. The trash button deletes the message on Discord; on a reply with several messages the other button deletes all of them and stops what isn't sent yet. Messages deleted by anyone are struck through.
+
+### Debug echo
+Posts log lines into Discord from your account, at most one message per 5 s: to one channel you pick (best: a private test channel) or where each thing happens. Pick how much in **Lines**. The AI and runs ignore these messages. Keys, prompt text and blocked words are cut out, and under-18 or crisis alerts only say "a guardrail fired". The card warns when a run is active and people in a watched channel would see it.
+
+### Server profiles & notes on people
+Both off by default. When on, a model you pick reads the new messages of your watched channels every few hours while the AI is on (and on **Refresh now**), so that provider gets those messages.
+- **Server profile:** what it's about, channels, topics, jokes, slang, tone, rules, messages per hour. Can be withheld from the AI per server.
+- **Notes on people:** what people in watched channels are into, how they talk, who they joke with, what they told you and you told them. Never when they're around, where they are, real names, ages, school, work, contact info, health, sexuality, religion, politics or family: messages about those aren't read for notes, and what the model writes is checked again. It's a word list, so look through the notes now and then.
+- What you edit stays yours: refreshes don't overwrite it. Notes are never in exports.
+- **Don't remember:** no notes on that person, and what there is gets deleted. People who say they're under 18 land there by themselves; people on your kill list get no notes either.
+- Files: `data/servers/<id>/` (`server.md`, `people/`) and `data/dms/<id>/`. Edit in the panel, the `.md` files are only for reading.
+
+### Deleting data
+**Data** → **Delete all data** (type `delete`) stops the AI and any run and deletes everything under `data/`, drafts, the activity log, and the kill and don't-remember lists. Settings and keys stay unless you tick the boxes. You can also delete one run, one server's folder or the media cache. It doesn't delete anything on Discord or at your AI providers.
 
 ### System prompts
 **Personality** has two tabs. **Default** is used by every model without its own prompt. **This model** shows what the selected model uses: *Customize for this model* copies the default in so you can change it, *Reset to default* removes it.
@@ -158,6 +175,10 @@ server/
   media.ts     pictures, GIFs, videos, voice messages → text; cache and limits
   ffmpeg.ts    optional: frames and sound out of videos and GIFs
   filter.ts    n-word / blocked-word output filter
+  echo.ts      debug echo into Discord
+  memory.ts    server profiles and notes on people
+  private.ts   what never goes into a note
+  data.ts      the data/ folder · wipe.ts  Delete all data
   suspicion.ts rules for messages about it being an AI, and when to pause
   detectors.ts under-18 and crisis rules
   runs.ts      run logging and summary
@@ -166,6 +187,7 @@ server/
   config.ts    load/save/validate config.json
 shared/
   types.ts     types shared by server + panel
+  memory.ts    the sections of profiles and notes
   models.ts    guesses from a model's id: can it see, is it speech-to-text
 web/
   src/         React panel (App, components/, styles.css)
