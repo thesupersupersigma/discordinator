@@ -114,7 +114,7 @@ export function listRuns(): RunInfo[] {
 }
 
 // config_change records plain values; secrets, prompts and free text are logged as just "changed".
-const TEXT_KEYS = ["systemPrompt", "blockedWords", "suspicionKeywords"];
+const TEXT_KEYS = ["systemPrompt", "blockedWords", "suspicionKeywords", "sttUrl"];
 const KILL_KEYS = ["killAll", "stoppedChannels", "killedUsers"]; // these log pause/resume events instead
 
 export class RunLog {

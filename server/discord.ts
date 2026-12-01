@@ -13,6 +13,31 @@ export interface DUser {
   bot?: boolean;
 }
 
+export interface DAttachment {
+  id: string;
+  filename: string;
+  content_type?: string;
+  size?: number;
+  url?: string;
+  proxy_url?: string;
+  width?: number | null;
+  height?: number | null;
+  duration_secs?: number; // voice messages; set by the sender's client
+}
+
+interface DEmbedMedia {
+  url?: string;
+  proxy_url?: string;
+  width?: number;
+  height?: number;
+}
+export interface DEmbed {
+  type?: string;
+  url?: string;
+  thumbnail?: DEmbedMedia;
+  video?: DEmbedMedia;
+}
+
 export interface DMessage {
   id: string;
   channel_id: string;
@@ -21,9 +46,11 @@ export interface DMessage {
   content: string;
   member?: { nick?: string | null }; // author's server profile, gateway only
   mentions?: (DUser & { member?: { nick?: string | null } })[];
-  attachments?: { filename: string }[];
-  embeds?: unknown[];
-  sticker_items?: { name: string }[];
+  attachments?: DAttachment[];
+  embeds?: DEmbed[];
+  sticker_items?: { id: string; name: string; format_type: number }[]; // 1 PNG, 2 APNG, 3 Lottie, 4 GIF
+  flags?: number;
+  timestamp?: string;
   referenced_message?: DMessage | null;
   type?: number;
 }

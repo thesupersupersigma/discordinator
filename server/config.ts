@@ -3,7 +3,7 @@ import type { Config, PublicConfig, SecretKey } from "../shared/types.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
 
-export const SECRET_KEYS: SecretKey[] = ["discordToken", "anthropicKey", "silkKey"];
+export const SECRET_KEYS: SecretKey[] = ["discordToken", "anthropicKey", "silkKey", "sttKey"];
 
 export const DEFAULT_SYSTEM_PROMPT = `You are {username}, chatting on Discord in {where}.
 Write the next message exactly like {username} would: casual, short, match the tone and slang of the chat. Lowercase is fine. One message only, usually one line.
@@ -42,6 +42,22 @@ export const DEFAULTS: Config = {
   killedUsers: [],
   stoppedChannels: {},
   watched: [],
+  media: true,
+  mediaImages: true,
+  mediaGifs: true,
+  mediaVideos: true,
+  mediaVoice: true,
+  mediaStickers: true,
+  mediaCap: 4,
+  mediaMaxMB: 25,
+  mediaMaxSec: 180,
+  listenDelay: true,
+  sttUrl: "https://api.groq.com/openai/v1",
+  sttKey: "",
+  sttModel: "whisper-large-v3",
+  visionProvider: "anthropic",
+  visionModel: "claude-haiku-5-5",
+  visionCapable: {},
 };
 
 const FILE = process.env.DMCP_CONFIG || new URL("../config.json", import.meta.url); // the mock points this at a temp file
@@ -52,6 +68,7 @@ export function loadConfig(): Config {
   if (process.env.DISCORD_TOKEN) env.discordToken = process.env.DISCORD_TOKEN;
   if (process.env.ANTHROPIC_API_KEY) env.anthropicKey = process.env.ANTHROPIC_API_KEY;
   if (process.env.SILK_API_KEY) env.silkKey = process.env.SILK_API_KEY;
+  if (process.env.STT_API_KEY) env.sttKey = process.env.STT_API_KEY;
 
   let file: Partial<Config> = {};
   if (existsSync(FILE)) {
@@ -61,6 +78,7 @@ export function loadConfig(): Config {
       console.warn(`[config] couldn't parse config.json, using defaults: ${(e as Error).message}`);
     }
   }
+  if (!cleanUrl(file.sttUrl)) delete file.sttUrl; // hand-edited
   return { ...DEFAULTS, ...file, ...env };
 }
 
@@ -72,12 +90,25 @@ export function saveConfig(cfg: Config): void {
 
 /** Config safe to hand to the browser: secrets replaced with "is it set" booleans. */
 export function publicConfig(cfg: Config): PublicConfig {
-  const { discordToken, anthropicKey, silkKey, ...rest } = cfg;
+  const { discordToken, anthropicKey, silkKey, sttKey, ...rest } = cfg;
   return {
     ...rest,
-    has: { discordToken: !!discordToken, anthropicKey: !!anthropicKey, silkKey: !!silkKey },
+    has: { discordToken: !!discordToken, anthropicKey: !!anthropicKey, silkKey: !!silkKey, sttKey: !!sttKey },
   };
 }
+
+const isLocal = (u: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+/** A key is sent there, so https only unless it's on this PC. Nothing but host and path: the url is shown and logged. */
+function cleanUrl(v: unknown): string | null {
+  if (typeof v !== "string" || !URL.canParse(v.trim())) return null;
+  const u = new URL(v.trim());
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLocal(u))) return null;
+  if (u.username || u.password || u.search || u.hash) return null;
+  return u.href.replace(/\/+$/, "");
+}
+/** Local servers usually need no key; Silk falls back to the Silk key. */
+export const sttKeyFor = (cfg: Config) => cfg.sttKey || (new URL(cfg.sttUrl).host === "api.silkcompute.com" ? cfg.silkKey : "");
+export const sttReady = (cfg: Config) => !!cfg.sttModel && (!!sttKeyFor(cfg) || isLocal(new URL(cfg.sttUrl)));
 
 /** Apply a partial update from the UI with light validation. Empty secret strings are ignored (= keep current). */
 export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config {
@@ -91,6 +122,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "discordToken":
       case "anthropicKey":
       case "silkKey":
+      case "sttKey":
         if (typeof v === "string" && v.trim()) next[k] = v.trim().replace(/^"|"$/g, "");
         if (v === null) next[k] = ""; // explicit clear
         break;
@@ -137,6 +169,39 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "pressWindowMin":
         next.pressWindowMin = num(v, 1, 1440, cfg.pressWindowMin);
         break;
+      case "sttUrl": {
+        const url = cleanUrl(v);
+        if (!url) throw new Error("The speech-to-text server must be an https:// address (http:// only for localhost)");
+        next.sttUrl = url;
+        break;
+      }
+      case "sttModel":
+      case "visionModel":
+        if (typeof v === "string") next[k] = v.trim();
+        break;
+      case "visionProvider":
+        if (v === "anthropic" || v === "silk") next.visionProvider = v;
+        break;
+      case "visionCapable": // merged, like systemPrompts
+        next.visionCapable = { ...cfg.visionCapable };
+        for (const [model, on] of Object.entries(v ?? {})) if (/^(anthropic|silk):./.test(model)) next.visionCapable[model] = !!on;
+        break;
+      case "mediaCap":
+        next.mediaCap = Math.round(num(v, 0, 10, cfg.mediaCap));
+        break;
+      case "mediaMaxMB":
+        next.mediaMaxMB = num(v, 1, 100, cfg.mediaMaxMB);
+        break;
+      case "mediaMaxSec":
+        next.mediaMaxSec = num(v, 5, 600, cfg.mediaMaxSec);
+        break;
+      case "media":
+      case "mediaImages":
+      case "mediaGifs":
+      case "mediaVideos":
+      case "mediaVoice":
+      case "mediaStickers":
+      case "listenDelay":
       case "detectMinors":
       case "dmsInRuns":
       case "typingSim":
@@ -149,5 +214,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
     }
   }
+  // a key belongs to the server it was entered for: never send it to another one
+  if (new URL(next.sttUrl).origin !== new URL(cfg.sttUrl).origin && !patch.sttKey) next.sttKey = "";
   return next;
 }

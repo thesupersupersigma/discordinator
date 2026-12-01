@@ -9,7 +9,7 @@ export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 // ---------- experiment runs ----------
 export type SuspicionLevel = "hint" | "question" | "accusation" | "probe";
 export type EventType =
-  | "message_in" | "message_out" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "config_change" | "run_start" | "run_end";
+  | "message_in" | "message_out" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end";
 
 export interface RunInfo {
   id: string;
@@ -55,6 +55,7 @@ export interface Live {
   run: LiveRun | null;
   alerts: Alert[];
   people: Person[]; // recently active, newest first
+  mediaUsage: Record<string, MediaUsage>; // YYYY-MM-DD → what was used, last 7 days
 }
 
 /** Needs the owner's eyes. Kept in memory only. */
@@ -108,9 +109,31 @@ export interface Config {
   killedUsers: Person[]; // the AI never answers these people
   stoppedChannels: Record<string, StopReason>; // channel id → why the AI stays out of it
   watched: WatchedChannel[];
+  media: boolean; // master toggle: understand pictures, GIFs, videos, voice messages, stickers
+  mediaImages: boolean;
+  mediaGifs: boolean;
+  mediaVideos: boolean;
+  mediaVoice: boolean; // voice messages and other audio files
+  mediaStickers: boolean;
+  mediaCap: number; // new items looked at per generation
+  mediaMaxMB: number;
+  mediaMaxSec: number; // longest voice message / video
+  listenDelay: boolean; // a reply to a voice message waits until it could have been listened to
+  sttUrl: string; // OpenAI-compatible speech-to-text server, without /audio/transcriptions
+  sttKey: string;
+  sttModel: string;
+  visionProvider: ProviderId; // describes pictures for models that can't see them
+  visionModel: string;
+  visionCapable: Record<string, boolean>; // "<provider>:<model>" → send it the pictures themselves; unset = guessed from the id
 }
 
-export type SecretKey = "discordToken" | "anthropicKey" | "silkKey";
+/** Media work done on one day (local time). */
+export interface MediaUsage {
+  visionCalls: number;
+  sttSec: number;
+}
+
+export type SecretKey = "discordToken" | "anthropicKey" | "silkKey" | "sttKey";
 export type PublicConfig = Omit<Config, SecretKey> & { has: Record<SecretKey, boolean> };
 
 export interface ProviderInfo {
