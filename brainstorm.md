@@ -528,6 +528,15 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   names of people); the dialog says so. "Reset settings" keeps the kill switch, and keys with their addresses.
   Keys in environment variables come back with the next start. `config.backup.json` isn't the app's and isn't touched.
 
+### 1.22 Task 07: model servers on another PC — 2026-12-01
+A tester ran LM Studio on another PC over Radmin VPN (`http://26.x.x.x`);
+saving failed because plain http was only allowed for localhost.
+`prompts/07_lan_http.md`: http allowed automatically for private-network
+addresses (192.168.x, 10.x, Tailscale 100.64/10, `.local`, etc.); VPN ranges
+that are technically public (Radmin 26/8, Hamachi 25/8) need a per-address
+"allow plain http" opt-in with a warning; LAN servers get local timeouts;
+optional "scan this address".
+
 ---
 
 ## 2. Under Consideration
@@ -668,6 +677,8 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (evening)**: Task 07 written (1.22: LAN/VPN model servers).
 
 - **2026-12-01 (evening)**: Task 06 built (1.22): alert on the first bot question, debug echo, own messages in the log with
   delete, server profiles, notes on people with a don't-remember list, Delete all data. Tested against the mock and in
