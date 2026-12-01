@@ -528,7 +528,8 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   names of people); the dialog says so. "Reset settings" keeps the kill switch, and keys with their addresses.
   Keys in environment variables come back with the next start. `config.backup.json` isn't the app's and isn't touched.
 
-### 1.22 Task 07: model servers on another PC — 2026-12-01
+### 1.22a Task 07: model servers on another PC — 2026-12-01
+(Renumbered 2026-12-01 from a duplicate "1.22"; Task 06 built keeps 1.22.)
 A tester ran LM Studio on another PC over Radmin VPN (`http://26.x.x.x`);
 saving failed because plain http was only allowed for localhost.
 `prompts/07_lan_http.md`: http allowed automatically for private-network
@@ -565,7 +566,7 @@ optional "scan this address".
   spent thinking counts toward the typing delay.
 - Also: this PC's own network addresses (e.g. the Radmin IP LM Studio
   displays) count as localhost, no plain-http opt-in needed (tester case,
-  1.22).
+  1.22a).
 
 ### 1.24 Task 08 built: how A–C work — 2026-12-01
 - **A. Thinking** (`thinking.ts`). `complete` in `ai.ts` cuts it out, so nothing can read a model's text before that.
@@ -598,7 +599,7 @@ optional "scan this address".
     without. gpt-5-mini and -nano have no list of their own, they get gpt-5's.
 - **C. Own addresses.** `os.networkInterfaces()` is read on every check. An address saved while it was this PC's stays in
   config.json when the VPN is off, but nothing is sent there until it's back or the opt-in is ticked. So addresses that
-  need the opt-in aren't dropped on load anymore (supersedes that part of 1.22): they're blocked when used.
+  need the opt-in aren't dropped on load anymore (supersedes that part of 1.22a): they're blocked when used.
 
 ---
 
@@ -741,6 +742,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 
 ## 5. Change Log
 
+- **2026-12-01 (night)**: Task 07's section renumbered 1.22 → 1.22a (it
+  clashed with "1.22 Task 06 built"); references updated.
+
 - **2026-12-01 (night, 2)**: Task 08 built (1.24): thinking is cut out of everything a model writes, reasoning level per
   model with Off where there is one, thinking budget, this PC's own addresses count as localhost. Tested against the mock
   and in headless Chrome only: no real keys, no real reasoning model, no real VPN.
@@ -748,10 +752,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 - **2026-12-01 (evening)**: Task 07 built (LAN/VPN servers). Task 08 written
   (1.23: reasoning dropdown, thinking-leak fix, own-PC addresses).
 
-- **2026-12-01 (night)**: Task 07 built (1.22, "model servers on another PC"): plain http to private networks, opt-in for
+- **2026-12-01 (night)**: Task 07 built (1.22a, "model servers on another PC"): plain http to private networks, opt-in for
   other addresses, "scan this address". Tested against the mock and in headless Chrome only: no real second PC or VPN.
 
-- **2026-12-01 (evening)**: Task 07 written (1.22: LAN/VPN model servers).
+- **2026-12-01 (evening)**: Task 07 written (1.22a: LAN/VPN model servers).
 
 - **2026-12-01 (evening)**: Task 06 built (1.22): alert on the first bot question, debug echo, own messages in the log with
   delete, server profiles, notes on people with a don't-remember list, Delete all data. Tested against the mock and in
