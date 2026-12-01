@@ -95,6 +95,12 @@ export interface Config {
   replyAsReply: boolean;
   aiTag: string; // appended to every AI message; "" = off
   aiTagNewline: boolean; // put the tag on its own line (needed for Discord's "-# " subtext)
+  splitMessages: boolean; // a reply may be several messages in a row
+  maxParts: number;
+  autoSplit: boolean; // cut a long answer the model didn't split itself
+  typingWpm: number; // how long the second message and later ones take to type
+  typingJitter: number; // ± %
+  allowEdits: boolean; // the model may edit a message it just sent
   ignoreBots: boolean;
   saveSecrets: boolean;
   slurFilter: boolean; // block the n-word (and dodges of it) in AI output
@@ -140,6 +146,12 @@ export interface ProviderInfo {
   label: string;
   defaultModel: string;
   keyField: "anthropicKey" | "silkKey";
+}
+
+/** One message of a reply. */
+export interface Part {
+  text: string;
+  edit: string | null; // sent as `text`, changed to this shortly after
 }
 
 export interface Draft {

@@ -51,6 +51,12 @@ export function checkText(text: string, opts: { nword: boolean; extra: string[] 
   return { blocked: reasons.length > 0, reasons: [...new Set(reasons)] };
 }
 
+/** Checks messages sent in a row: each on its own, and read as one, since a word can be split across them. */
+export function checkBurst(texts: string[], opts: { nword: boolean; extra: string[] }): FilterResult {
+  const reasons = [...texts, texts.join(""), texts.join(" ")].flatMap((t) => checkText(t, opts).reasons);
+  return { blocked: reasons.length > 0, reasons: [...new Set(reasons)] };
+}
+
 /** Text safe to put in logs: anything the filter would catch is masked. */
 export function maskForLog(text: string, opts: { nword: boolean; extra: string[] }): string {
   if (!checkText(text, opts).blocked) return text;

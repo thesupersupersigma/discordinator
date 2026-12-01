@@ -1,10 +1,11 @@
 // The auto-reply engine: decides when to reply, builds the prompt, and sends (or drafts) the message.
 import { complete, PROVIDERS, type Picture } from "./ai.ts";
-import type { Alert, Config, Draft, Live, LogLevel, Person, StopReason, WatchedChannel } from "../shared/types.ts";
+import type { Alert, Config, Draft, Live, LogLevel, Part, Person, StopReason, WatchedChannel } from "../shared/types.ts";
 import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
-import { checkText, maskForLog, parseBlockedWords } from "./filter.ts";
+import { checkBurst, checkText, maskForLog, parseBlockedWords } from "./filter.ts";
 import { crisisTopic, hideAges, minorSignal } from "./detectors.ts";
 import { clock, itemsOf, Media, type MediaItem } from "./media.ts";
+import { isSkip, parseParts, splitNote } from "./split.ts";
 import { classify, DEFLECT, leaksPrompt, pressing, type Suspect } from "./suspicion.ts";
 import { effectivePrompt, type RunLog } from "./runs.ts";
 
@@ -49,15 +50,29 @@ function cleanContent(m: DMessage, seen: (i: MediaItem) => string | null): strin
   return [c.trim(), ...extras].filter(Boolean).join(" ");
 }
 
-/** Strip common model mistakes: "Name: msg", wrapping quotes, code fences. Enforce Discord's 2000 char cap. */
-function tidyOutput(raw: string, username: string, tag: string, tagNewline: boolean): string {
+/** Strip common model mistakes: "Name: msg", code fences around it. */
+function unwrap(raw: string, username: string): string {
   let s = raw.trim();
-  s = s.replace(/^```[a-z]*\n?|```$/g, "").trim();
+  const stray = s.startsWith("```") || s.split("```").length % 2 === 0; // a code block at the end stays whole
+  if (stray) s = s.replace(/^```[a-z]*\n?|```$/g, "").trim();
   const prefix = new RegExp(`^\\[?${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: \\(you\\))?\\]?:\\s*`, "i");
-  s = s.replace(prefix, "");
-  if (/^".*"$/s.test(s)) s = s.slice(1, -1);
-  const suffix = tag ? (tagNewline ? `\n${tag}` : ` ${tag}`) : "";
-  return (s.slice(0, 2000 - suffix.length) + suffix).trim();
+  return s.replace(prefix, "");
+}
+
+/** The messages in a model's answer, without its usual mistakes. */
+export function messageParts(raw: string, username: string, cfg: Config): Part[] {
+  const tidy = (text: string) => {
+    const s = unwrap(text, username);
+    return (/^".*"$/s.test(s) ? s.slice(1, -1) : s).trim().slice(0, 2000);
+  };
+  const all = unwrap(raw, username).replace(/^"([^"]*)"$/, "$1"); // around everything; tidy does each message
+  return parseParts(all, { split: cfg.splitMessages, max: cfg.maxParts, auto: cfg.autoSplit, edits: cfg.allowEdits }, tidy);
+}
+
+/** With the AI tag, within Discord's 2000 characters. */
+function withTag(text: string, cfg: Config) {
+  const suffix = cfg.aiTag ? (cfg.aiTagNewline ? `\n${cfg.aiTag}` : ` ${cfg.aiTag}`) : "";
+  return (text.slice(0, 2000 - suffix.length) + suffix).trim();
 }
 
 /** Pull `<reply to="id">text</reply>` blocks out of a multi-answer. Forgives missing closers (cut off by max tokens) and ignores unknown ids. */
@@ -68,8 +83,6 @@ export function parseReplies(raw: string, ids: string[]): Map<string, string> {
   }
   return out;
 }
-
-const isSkip = (s: string) => !s.trim() || /^SKIP\.?$/i.test(s.trim());
 
 /** How a message came to be; logged with it when it's finally sent. */
 interface Origin {
@@ -568,13 +581,13 @@ export class Engine {
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
         : "";
       let genMs = 0;
-      let answers: { to: DMessage | null; from: DMessage[]; text: string }[] = []; // from = what it answers
+      let answers: { to: DMessage | null; from: DMessage[]; parts: Part[] }[] = []; // from = what it answers
       for (let attempt = 1; attempt <= 2; attempt++) {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${history.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
-        const system = fill(prompt) + guard + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
+        const system = fill(prompt) + guard + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
           return complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
@@ -606,13 +619,16 @@ export class Engine {
           this.guardrail("crisis", w, b.to ?? target, "the AI thinks a picture may be about a crisis. It didn't answer, please look yourself");
           return false;
         });
-        const drafted = bodies.filter((b) => !isSkip(b.body)).map((b) => ({ to: b.to, from: b.from, text: tidyOutput(b.body, username, cfg.aiTag, cfg.aiTagNewline) }));
-        answers = drafted.filter(({ text, to }) => {
-          const check = checkText(text, filterOpts);
-          if (check.blocked) this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${maskForLog(text, filterOpts)}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
+        const drafted = bodies.filter((b) => !isSkip(b.body)).map((b) => ({ to: b.to, from: b.from, parts: messageParts(b.body, username, cfg) })).filter((d) => d.parts.length);
+        answers = drafted.filter(({ parts, to }) => {
+          const texts = parts.map((p) => p.text);
+          const all = texts.join(" ");
+          const check = checkBurst(texts, filterOpts);
+          const masked = checkText(all, filterOpts).blocked ? maskForLog(all, filterOpts) : "(reply hidden)"; // hidden: only caught by reading the parts as one word
+          if (check.blocked) this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${masked}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
           if (check.blocked && attempt === 2) this.guardrail("filter", w, to, "the filter dropped an AI reply twice, nothing was sent", false);
           else if (check.blocked) this.runs.event("guardrail", w.id, { guardrail: "filter" });
-          const leak = (suspicious || pictures.length > 0) && leaksPrompt(text, system);
+          const leak = (suspicious || pictures.length > 0) && leaksPrompt(all, system);
           if (leak) this.log("warn", `the AI's reply repeats its instructions${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
           return !check.blocked && !leak;
         });
@@ -621,7 +637,8 @@ export class Engine {
       }
 
       let sends = 0;
-      for (const [i, { to, from, text }] of answers.entries()) {
+      for (const [i, { to, from, parts }] of answers.entries()) {
+        const text = withTag(parts.map((p) => p.text).join("\n"), cfg);
         const killed = () => from.some((m) => this.userKilled(m.author.id));
         if (killed()) {
           this.log("info", "dropped a reply to someone on your kill list");

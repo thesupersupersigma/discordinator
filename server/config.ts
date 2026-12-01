@@ -28,6 +28,12 @@ export const DEFAULTS: Config = {
   replyAsReply: true,
   aiTag: "",
   aiTagNewline: false,
+  splitMessages: true,
+  maxParts: 4,
+  autoSplit: false,
+  typingWpm: 70,
+  typingJitter: 30,
+  allowEdits: true,
   ignoreBots: true,
   saveSecrets: false,
   slurFilter: true,
@@ -162,6 +168,15 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "maxTokens":
         next.maxTokens = num(v, 16, 8000, cfg.maxTokens);
         break;
+      case "maxParts":
+        next.maxParts = Math.round(num(v, 2, 8, cfg.maxParts));
+        break;
+      case "typingWpm":
+        next.typingWpm = num(v, 20, 200, cfg.typingWpm);
+        break;
+      case "typingJitter":
+        next.typingJitter = num(v, 0, 80, cfg.typingJitter);
+        break;
       case "pressRepeat":
       case "pressPeople":
         next[k] = Math.round(num(v, 1, 20, cfg[k]));
@@ -204,6 +219,9 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "listenDelay":
       case "detectMinors":
       case "dmsInRuns":
+      case "splitMessages":
+      case "autoSplit":
+      case "allowEdits":
       case "typingSim":
       case "replyAsReply":
       case "ignoreBots":
