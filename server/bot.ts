@@ -236,19 +236,20 @@ export class Engine {
     const { [channelId]: was, ...rest } = cfg.stoppedChannels;
     if (!was) return;
     this.suspects.delete(channelId);
-    for (const a of this.alerts.values()) if (a.kind === "pressing" && a.channelId === channelId) this.alerts.delete(a.id);
+    for (const a of this.alerts.values()) if ((a.kind === "pressing" || a.kind === "question") && a.channelId === channelId) this.alerts.delete(a.id);
     this.setCfg({ ...cfg, stoppedChannels: rest });
     this.runs.event("resume", channelId, { scope: "channel" });
     this.log("info", `AI resumed in ${this.label(channelId)}`);
   }
 
   /** The alert banner's buttons. */
-  handleAlert(id: string, action: "dismiss" | "takeover" | "resume") {
+  handleAlert(id: string, action: "dismiss" | "takeover" | "pause" | "resume") {
     const a = this.alerts.get(id);
     if (!a) return;
     if (action === "resume") return this.resumeChannel(a.channelId);
     this.alerts.delete(id);
-    if (action === "takeover") {
+    if (action === "pause") this.killChannel(a.channelId);
+    else if (action === "takeover") {
       this.runs.event("takeover", a.channelId, {});
       this.log("info", `you took over in ${a.channelLabel}, the AI stays out until you resume it`);
       this.stopChannel(a.channelId, "takeover");
@@ -296,9 +297,16 @@ export class Engine {
     const list = [...(this.suspects.get(w.id) ?? []).slice(-99), { t: Date.now(), level, authorId: m.author.id, author: displayName(m.author), text }];
     this.suspects.set(w.id, list);
     const reason = pressing(list, cfg);
-    if (!reason || this.blocked(w.id) || !(this.running || this.runs.active)) return;
+    if (this.blocked(w.id) || !(this.running || this.runs.active)) return;
+    const who = { authorId: m.author.id, names: allNames(m.author, m.member), messageId: m.id };
+    if (!reason) {
+      const author = displayName(m.author);
+      if (cfg.alertFirst) this.alert({ kind: "question", user: { id: m.author.id, name: author }, channelId: w.id, reason: `${author}: ${level} about it being an AI. Not paused`, messages: [{ author, text }] }, who);
+      return;
+    }
+    for (const a of this.alerts.values()) if (a.kind === "question" && a.channelId === w.id) this.alerts.delete(a.id); // the pause says it all
     this.runs.event("pause", w.id, { scope: "channel", reason: "pressing" });
-    this.alert({ kind: "pressing", user: null, channelId: w.id, reason: `paused: ${reason}`, messages: list.slice(-5).map(({ author, text }) => ({ author, text })) }, { authorId: m.author.id, names: allNames(m.author, m.member), messageId: m.id });
+    this.alert({ kind: "pressing", user: null, channelId: w.id, reason: `paused: ${reason}`, messages: list.slice(-5).map(({ author, text }) => ({ author, text })) }, who);
     this.stopChannel(w.id, "pause");
   }
 

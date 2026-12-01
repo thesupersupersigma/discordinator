@@ -42,6 +42,7 @@ export const DEFAULTS: Config = {
   slurFilter: true,
   blockedWords: "",
   suspicionKeywords: "",
+  alertFirst: true,
   pressRepeat: 2,
   pressPeople: 2,
   pressWindowMin: 10,
@@ -274,6 +275,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "mediaVoice":
       case "mediaStickers":
       case "listenDelay":
+      case "alertFirst":
       case "detectMinors":
       case "dmsInRuns":
       case "splitMessages":

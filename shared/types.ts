@@ -64,7 +64,7 @@ export interface Live {
 export interface Alert {
   id: string;
   t: number;
-  kind: "pressing" | "crisis" | "minor" | "dm" | "filter";
+  kind: "pressing" | "question" | "crisis" | "minor" | "dm" | "filter";
   user: Person | null; // who it's about
   channelId: string;
   channelLabel: string;
@@ -110,6 +110,7 @@ export interface Config {
   slurFilter: boolean; // block the n-word (and dodges of it) in AI output
   blockedWords: string; // extra blocked words, one per line or comma-separated
   suspicionKeywords: string; // extra words that count as a hint, one per line or comma-separated
+  alertFirst: boolean; // alert on every bot question, accusation or probe, without pausing
   pressRepeat: number; // one person bringing up bot/AI this many times → pause + alert
   pressPeople: number; // …or this many different people…
   pressWindowMin: number; // …within this many minutes

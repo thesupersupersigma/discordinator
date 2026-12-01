@@ -101,6 +101,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         <Switch checked={c.detectMinors} onChange={(v) => set({ detectMinors: v })} label="Someone says they're under 18" hint="Alerts you, blocks nothing. Their age is never saved." />
         <Switch checked={c.dmsInRuns} onChange={(v) => set({ dmsInRuns: v })} label="Answer DMs during runs" hint="Off: the AI leaves DMs alone while a run is active, and alerts you." />
         <div className="hint">Always on: a reply to a possible crisis message waits in Drafts for you. Filter catches are alerted too while the filter is on.</div>
+        <Switch checked={c.alertFirst} onChange={(v) => set({ alertFirst: v })} label="Alert me on the first question" hint="Banner, sound and notification when someone asks or says it's a bot. The channel isn't paused; the limits below still do that." />
         <Slider label="Pause when one person asks if it's a bot" value={c.pressRepeat} min={1} max={10} unit="×" onCommit={(v) => set({ pressRepeat: v })} />
         <Slider label="…or this many different people ask" value={c.pressPeople} min={1} max={10} onCommit={(v) => set({ pressPeople: v })} />
         <Slider label="…within" value={c.pressWindowMin} min={1} max={60} unit=" min" onCommit={(v) => set({ pressWindowMin: v })} />

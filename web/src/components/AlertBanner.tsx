@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Hand, Play, ShieldOff, TriangleAlert, X } from "lucide-react";
+import { Hand, OctagonX, Play, ShieldOff, TriangleAlert, X } from "lucide-react";
 import type { AppState } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { Button, useAction } from "./ui.tsx";
@@ -11,7 +11,7 @@ export function AlertBanner({ state, onState }: { state: AppState; onState: (s: 
     <div className="alerts" role="alert">
       <AnimatePresence>
         {[...state.live.alerts].reverse().map((a) => {
-          const on = (action: "dismiss" | "takeover" | "resume") => act(async () => onState(await api.alert(a.id, action)));
+          const on = (action: "dismiss" | "takeover" | "pause" | "resume") => act(async () => onState(await api.alert(a.id, action)));
           const user = a.user;
           const killed = !!user && state.config.killedUsers.some((u) => u.id === user.id);
           return (
@@ -40,6 +40,16 @@ export function AlertBanner({ state, onState }: { state: AppState; onState: (s: 
                       <Button onClick={on("resume")}>
                         <Play size={15} /> Resume AI
                       </Button>
+                    </>
+                  ) : a.kind === "question" ? (
+                    <>
+                      <Button variant="primary" onClick={on("takeover")}>
+                        <Hand size={15} /> I'll take over
+                      </Button>
+                      <Button variant="danger" onClick={on("pause")}>
+                        <OctagonX size={15} /> Pause channel
+                      </Button>
+                      <Button onClick={on("dismiss")}>Dismiss</Button>
                     </>
                   ) : (
                     <Button onClick={on("dismiss")}>Got it</Button>

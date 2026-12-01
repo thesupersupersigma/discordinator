@@ -286,8 +286,8 @@ const routes: [string, RegExp, Handler][] = [
 
   ["GET", /^\/api\/runs\/([\w-]+)\/summary$/, (_q, res, [id]) => json(res, 200, tallyRun(readRun(id)).summary())],
 
-  ["POST", /^\/api\/alerts\/([\w-]+)\/(dismiss|takeover|resume)$/, (_q, res, [id, action]) => {
-    engine.handleAlert(id, action as "dismiss" | "takeover" | "resume");
+  ["POST", /^\/api\/alerts\/([\w-]+)\/(dismiss|takeover|pause|resume)$/, (_q, res, [id, action]) => {
+    engine.handleAlert(id, action as "dismiss" | "takeover" | "pause" | "resume");
     json(res, 200, state());
   }],
 

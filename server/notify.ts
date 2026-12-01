@@ -6,6 +6,7 @@ import type { Alert } from "../shared/types.ts";
 // no quotes, < or & in these: they go straight into the script's XML string
 const TEXT: Record<Alert["kind"], string> = {
   pressing: "People are pressing it about being a bot. The AI is paused there.",
+  question: "Someone is asking if it is a bot. The AI is still on there.",
   crisis: "Possible crisis message. The reply is waiting for you in Drafts.",
   minor: "Someone says they are under 18.",
   dm: "Someone sent a DM and DMs are off for this run.",

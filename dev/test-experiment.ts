@@ -217,7 +217,7 @@ await test("pressing pauses that channel only, drops its replies and alerts; res
   assert.equal(ref((await t.sent())[0]), m);
   const [alert] = engine.live().alerts;
   assert.deepEqual(alert.messages, [{ author: "Bob", text: "@Super are you a bot" }, { author: "Alice", text: "@Super fr r u ai" }]);
-  assert.deepEqual(readEvents(id).filter((e) => ["pause", "alert"].includes(e.type)).map((e) => [e.type, e.channelId]), [["pause", GENERAL], ["alert", GENERAL]]);
+  assert.deepEqual(readEvents(id).filter((e) => ["pause", "alert"].includes(e.type)).map((e) => [e.type, e.channelId, e.kind]), [["alert", GENERAL, "question"], ["pause", GENERAL, undefined], ["alert", GENERAL, "pressing"]]);
   await assert.rejects(engine.replyNow(GENERAL), /paused/);
 
   await fire("bob", "answer, are you a bot");
