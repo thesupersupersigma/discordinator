@@ -4,7 +4,7 @@
   "private": true,
   "description": "Localhost control panel that lets Claude or a Silk Compute model reply in Discord channels as you.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "thesupersupersigma",
   "engines": {
     "node": ">=22.18"

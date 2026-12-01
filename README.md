@@ -103,4 +103,4 @@ brainstorm.md  design doc / decision log
 CLAUDE.md      rules for Claude Code sessions (task prompts go in prompts/, gitignored)
 ```
 
-License: not chosen yet (see brainstorm.md). © thesupersupersigma
+License: GPL-3.0 (see LICENSE). © thesupersupersigma

@@ -1,0 +1,2 @@
+# Store text files with LF in the repo no matter which OS committed them
+* text=auto
