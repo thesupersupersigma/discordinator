@@ -343,6 +343,20 @@ especially voice messages. `prompts/03_media.md`.**
   text as `content`, so exports without text leave it out.
 - The mock refuses to contact anything it doesn't fake.
 
+### 1.17 Experiment models + Task 04 scope (split messages) — 2026-12-01
+- **Models (Super, from real testing 2026-11-30):** Silk Compute's
+  uncensored models work best for the experiment account, especially
+  `deepseek-v4.1-flash` and `glm-5.3-flash`. Treat them as text-only unless
+  their model info says otherwise, so pictures go through describe-first
+  (1.15) with a separate vision model.
+- **Task 04 (Super's pick for realism first): replies can be split into
+  several short messages in a row**, like people actually type in Discord.
+  `prompts/04_split_messages.md`: forgiving split format that nests inside
+  the multi-person `<reply>` format; per-part typing delay; kill switches
+  checked before every part; first part is the Discord reply, the rest are
+  plain messages; AI tag on the last part only; filter checks parts singly
+  and joined; draft mode edits parts separately; per-part experiment events.
+
 ---
 
 ## 2. Under Consideration
@@ -483,6 +497,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01**: Experiment models noted; Task 04 written (1.17: split
+  replies into several messages).
 
 - **2026-12-01 (later)**: Task 03 built (1.16): voice messages, images, GIFs,
   videos, stickers, Media card. Tested against the mock, real ffmpeg and
