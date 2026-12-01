@@ -34,7 +34,7 @@ export const DEFAULTS: Config = {
   watched: [],
 };
 
-const FILE = new URL("../config.json", import.meta.url);
+const FILE = process.env.DMCP_CONFIG || new URL("../config.json", import.meta.url); // the mock points this at a temp file
 
 export function loadConfig(): Config {
   // Env vars win over the file so you never have to save keys to disk.

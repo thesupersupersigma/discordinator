@@ -7,8 +7,14 @@
 //   curl localhost:7999/               → JSON: everything the app sent to Discord + the last model prompt
 //
 // MOCK_BAD=1 → the model's first answer contains a slur (filter retry test); MOCK_BAD=2 → always does.
+// MOCK_BAD_FORMAT=1 → when several people are waiting, ignore the <reply> block format (fallback test).
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Never touch the owner's real config.json (this runs before server/config.ts loads).
+process.env.DMCP_CONFIG ??= join(tmpdir(), "dmcp-mock-config.json");
 
 const realFetch = globalThis.fetch;
 const G = globalThis as any;
@@ -66,6 +72,8 @@ globalThis.fetch = (async (input: any, init?: any) => {
     const c = (G.__calls = (G.__calls ?? 0) + 1);
     if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS));
     let text = `Super: mock reply #${c}`;
+    const ids = [...JSON.stringify(body).matchAll(/- id (\d+), from /g)].map((m) => m[1]); // several people waiting
+    if (ids.length && !process.env.MOCK_BAD_FORMAT) text = ids.map((id) => `<reply to="${id}">mock reply #${c} to ${id}</reply>`).join("\n");
     if (process.env.MOCK_BAD === "1" && c === 1) text = "he said n" + "i" + "gg" + "ers lmao";
     if (process.env.MOCK_BAD === "2") text = "n 1 g g a";
     return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });

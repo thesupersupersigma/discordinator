@@ -6,6 +6,8 @@ import { checkText, maskForLog, parseBlockedWords } from "./filter.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const QUEUE_CAP = 5; // direct triggers waiting per channel; a raid can't make it answer more than this
+
 export function channelLabel(w: WatchedChannel) {
   return w.guildId ? `${w.guildName} › #${w.name}` : w.name;
 }
@@ -34,11 +36,24 @@ function tidyOutput(raw: string, username: string, tag: string, tagNewline: bool
   return (s.slice(0, 2000 - suffix.length) + suffix).trim();
 }
 
+/** Pull `<reply to="id">text</reply>` blocks out of a multi-answer. Forgives missing closers (cut off by max tokens) and ignores unknown ids. */
+export function parseReplies(raw: string, ids: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [, id, body] of raw.matchAll(/<reply\s+to=["']?(\d+)["']?\s*>(.*?)(?=<\/reply|<reply\s+to=|$)/gis)) {
+    if (ids.includes(id) && !out.has(id)) out.set(id, body.replace(/<\/\w*$/, "").trim());
+  }
+  return out;
+}
+
+const isSkip = (s: string) => !s.trim() || /^SKIP\.?$/i.test(s.trim());
+
 export class Engine {
-  running = false;
   drafts = new Map<string, Draft>();
-  private lastReply = new Map<string, number>();
-  private busy = new Set<string>();
+  private on = false;
+  private lastSend = new Map<string, number>(); // a new draft counts as a send
+  private busy = new Set<string>(); // channels being handled: generating, sending or waiting out the cooldown
+  private queue = new Map<string, DMessage[]>(); // direct triggers waiting, per channel, oldest first
+  private waiting = new Map<string, () => void>(); // channel → cut its cooldown wait short
   private getCfg: () => Config;
   private getDc: () => DiscordClient | null;
   private emit: (event: string, data: unknown) => void;
@@ -47,6 +62,16 @@ export class Engine {
     this.getCfg = getCfg;
     this.getDc = getDc;
     this.emit = emit;
+  }
+
+  get running() {
+    return this.on;
+  }
+  set running(on: boolean) {
+    this.on = on;
+    if (on) return;
+    this.queue.clear();
+    for (const wake of this.waiting.values()) wake();
   }
 
   log(level: LogLevel, text: string) {
@@ -87,39 +112,87 @@ export class Engine {
       return;
     }
 
-    const last = this.lastReply.get(m.channel_id) ?? 0;
-    if (Date.now() - last < cfg.cooldownSec * 1000) {
-      this.log("info", `cooldown — skipping (${Math.ceil((cfg.cooldownSec * 1000 - (Date.now() - last)) / 1000)}s left)`);
-      return;
-    }
     if (Math.random() * 100 >= cfg.replyChance) {
       this.log("info", `rolled the dice (${cfg.replyChance}% chance) — staying quiet`);
       return;
     }
-    await this.respond(w, m);
+    const left = this.cooldownLeft(w.id);
+    if (mentioned || isDM) {
+      const q = this.queue.get(w.id) ?? [];
+      this.queue.set(w.id, q);
+      q.push(m);
+      if (q.length > QUEUE_CAP) this.log("warn", `queue full in ${channelLabel(w)} — dropped ${displayName(q.shift()!.author)}'s message`);
+      if (this.busy.has(w.id) || left > 0) this.log("info", `queued (${q.length} waiting)`);
+      await this.work(w);
+    } else if (this.busy.has(w.id)) {
+      this.log("info", `already busy in ${channelLabel(w)} — skipping`);
+    } else if (left > 0) {
+      this.log("info", `cooldown — skipping (${Math.ceil(left / 1000)}s left)`);
+    } else {
+      await this.work(w, () => this.respond(w, [m]));
+    }
   }
 
-  /** "Reply now" button: reply to the latest message in the channel regardless of trigger rules. */
+  /** "Reply now" button: answer whoever is waiting, or else the latest message, regardless of trigger rules and cooldown. */
   async replyNow(channelId: string) {
     const w = this.watched(channelId);
     if (!w) throw new Error("Channel isn't being watched");
-    await this.respond(w, null);
+    const wake = this.waiting.get(w.id);
+    if (wake) return wake();
+    if (this.busy.has(w.id)) return this.log("info", `already writing a reply in ${channelLabel(w)} — skipping`);
+    await this.work(w, () => this.respond(w, null));
   }
 
-  private async respond(w: WatchedChannel, trigger: DMessage | null) {
-    const cfg = this.getCfg();
-    const dc = this.getDc();
-    if (!dc?.user) throw new Error("Not connected to Discord");
-    if (this.busy.has(w.id)) {
-      this.log("info", `already writing a reply in ${channelLabel(w)} — skipping`);
-      return;
+  private cooldownLeft(channelId: string) {
+    return (this.lastSend.get(channelId) ?? 0) + this.getCfg().cooldownSec * 1000 - Date.now();
+  }
+
+  /** Wait until the channel may be sent to again; ⚡ and ■ cut it short. */
+  private async cooldown(channelId: string) {
+    for (let left; (left = this.cooldownLeft(channelId)) > 0; ) {
+      const woken = await new Promise<boolean>((done) => {
+        const timer = setTimeout(() => done(false), left);
+        this.waiting.set(channelId, () => {
+          clearTimeout(timer);
+          done(true);
+        });
+      });
+      this.waiting.delete(channelId);
+      if (woken) return;
     }
+  }
+
+  /** One worker per channel: do `first` (if any), then keep answering whoever queued up meanwhile. */
+  private async work(w: WatchedChannel, first?: () => Promise<void>) {
+    if (this.busy.has(w.id)) return; // the running worker will get to the queue
     this.busy.add(w.id);
-    this.lastReply.set(w.id, Date.now());
     try {
+      await first?.();
+      while (this.queue.get(w.id)?.length) {
+        await this.cooldown(w.id);
+        const batch = this.queue.get(w.id) ?? [];
+        this.queue.delete(w.id);
+        if (batch.length && this.mayAutoReply(w)) await this.respond(w, batch);
+      }
+    } finally {
+      this.busy.delete(w.id);
+    }
+  }
+
+  /** Checked again after every wait: the owner may have stopped it, gone manual or unwatched the channel meanwhile. */
+  private mayAutoReply(w: WatchedChannel) {
+    return this.running && this.getCfg().trigger !== "manual" && !!this.watched(w.id);
+  }
+
+  /** Generate and send (or draft) one answer per trigger. null = ⚡, which answers the latest message. */
+  private async respond(w: WatchedChannel, triggers: DMessage[] | null) {
+    try {
+      const cfg = this.getCfg();
+      const dc = this.getDc();
+      if (!dc?.user) throw new Error("Not connected to Discord");
       const me = dc.user;
       const history = (await dc.messages(w.id, cfg.contextMessages)).reverse(); // oldest → newest
-      const target = trigger ?? [...history].reverse().find((h) => h.author.id !== me.id) ?? null;
+      const target = triggers?.at(-1) ?? [...history].reverse().find((h) => h.author.id !== me.id) ?? null;
 
       const lines = history.map((h) => {
         const who = displayName(h.author) + (h.author.id === me.id ? " (you)" : "");
@@ -135,57 +208,85 @@ export class Engine {
         `<chat>`,
         ...lines,
         `</chat>`,
-        target ? `Reply to ${displayName(target.author)}'s latest message ("${cleanContent(target).slice(0, 300)}").` : `Write your next message.`,
-        `You are ${username}. Output only ${username}'s next message, or SKIP.`,
+        ...(triggers && triggers.length > 1
+          ? [
+              `${triggers.length} messages are waiting for your answer:`,
+              ...triggers.map((t) => `- id ${t.id}, from ${displayName(t.author)}: "${cleanContent(t).slice(0, 300)}"`),
+              `You are ${username}. Answer each of them separately. Write one block per id, and nothing outside the blocks:`,
+              `<reply to="ID">${username}'s message answering that id, or SKIP</reply>`,
+            ]
+          : [
+              target ? `Reply to ${displayName(target.author)}'s latest message ("${cleanContent(target).slice(0, 300)}").` : `Write your next message.`,
+              `You are ${username}. Output only ${username}'s next message, or SKIP.`,
+            ]),
       ].join("\n");
+      if (triggers && triggers.length > 1) this.log("ai", `answering ${[...new Set(triggers.map((t) => displayName(t.author)))].join(" + ")} together`);
 
       const apiKey = cfg[PROVIDERS[cfg.provider].keyField];
       const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) };
       const guard = cfg.slurFilter
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
         : "";
-      let raw = "";
-      let text = "";
-      let filtered = false;
+      let answers: { to: DMessage | null; text: string }[] = [];
       for (let attempt = 1; attempt <= 2; attempt++) {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word. Write a different reply with no slurs or blocked words." : "";
-        raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens: cfg.maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
-        text = tidyOutput(raw, username, cfg.aiTag, cfg.aiTagNewline);
-        const check = checkText(text, filterOpts);
-        if (!check.blocked) break;
-        this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${maskForLog(text, filterOpts)}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
-        text = "";
-        filtered = true;
-      }
-      if (filtered && !text) return;
+        const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
+        const raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
 
-      if (!text || /^SKIP\.?$/i.test(raw.trim())) {
-        this.log("ai", `model chose to stay quiet (SKIP)`);
-        return;
+        let bodies: { to: DMessage | null; body: string }[] = [{ to: triggers && target, body: raw }];
+        if (triggers && triggers.length > 1) {
+          const blocks = parseReplies(raw, triggers.map((t) => t.id));
+          if (blocks.size) {
+            bodies = triggers.map((t) => ({ to: t, body: blocks.get(t.id) ?? "" }));
+            const missed = triggers.filter((t) => !blocks.has(t.id)).map((t) => displayName(t.author));
+            if (missed.length) this.log("warn", `the model left out an answer for ${missed.join(" + ")}`);
+          } else {
+            this.log("warn", "couldn't split the model's answer per person, using it as one message");
+            bodies[0].body = raw.replace(/<\/?reply\b[^>]*>/gi, "");
+          }
+        }
+        const all = bodies.filter((b) => !isSkip(b.body)).map((b) => ({ to: b.to, text: tidyOutput(b.body, username, cfg.aiTag, cfg.aiTagNewline) }));
+        answers = all.filter(({ text }) => {
+          const check = checkText(text, filterOpts);
+          if (check.blocked) this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${maskForLog(text, filterOpts)}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
+          return !check.blocked;
+        });
+        if (!all.length) this.log("ai", `model chose to stay quiet (SKIP)`);
+        if (answers.length === all.length) break;
       }
 
-      const replyTo = cfg.replyAsReply && target && trigger ? target : null;
-      if (cfg.sendMode === "draft") {
-        const draft: Draft = {
-          id: crypto.randomUUID(),
-          channelId: w.id,
-          channelLabel: channelLabel(w),
-          replyTo: replyTo?.id ?? null,
-          replyToText: replyTo ? `${displayName(replyTo.author)}: ${cleanContent(replyTo).slice(0, 120)}` : null,
-          content: text,
-          createdAt: Date.now(),
-        };
-        this.drafts.set(draft.id, draft);
-        this.emit("drafts", [...this.drafts.values()]);
-        this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${text}`);
-        return;
+      for (const [i, { to, text }] of answers.entries()) {
+        const replyTo = cfg.replyAsReply ? to : null;
+        if (cfg.sendMode === "draft") {
+          const draft: Draft = {
+            id: crypto.randomUUID(),
+            channelId: w.id,
+            channelLabel: channelLabel(w),
+            replyTo: replyTo?.id ?? null,
+            replyToText: replyTo ? `${displayName(replyTo.author)}: ${cleanContent(replyTo).slice(0, 120)}` : null,
+            content: text,
+            createdAt: Date.now(),
+          };
+          this.drafts.set(draft.id, draft);
+          this.lastSend.set(w.id, Date.now());
+          this.emit("drafts", [...this.drafts.values()]);
+          this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${text}`);
+          continue;
+        }
+        if (i > 0) await this.cooldown(w.id);
+        if (triggers && !this.mayAutoReply(w)) {
+          this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
+          return;
+        }
+        try {
+          await this.deliver(w, text, replyTo?.id ?? null);
+        } catch (e) {
+          this.log("error", (e as Error).message); // one failed send shouldn't cost the others their answer
+        }
       }
-      await this.deliver(w, text, replyTo?.id ?? null);
     } catch (e) {
       this.log("error", (e as Error).message);
-    } finally {
-      this.busy.delete(w.id);
     }
   }
 
@@ -198,7 +299,7 @@ export class Engine {
       await sleep(Math.min(1200 + text.length * 45, 8000));
     }
     await dc.send(w.id, text, replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined);
-    this.lastReply.set(w.id, Date.now());
+    this.lastSend.set(w.id, Date.now());
     this.log("out", `${channelLabel(w)} — you: ${text}`);
   }
 
