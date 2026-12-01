@@ -41,7 +41,7 @@ export function RunPanel({ state, onState }: { state: AppState; onState: (s: App
 
         <div className="run-info">
           <AnimatePresence mode="wait">
-            <motion.h2 key={String(running)} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className={running ? "grad-text" : ""}>
+            <motion.h2 key={String(running)} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className={running ? "accent-text" : ""}>
               {running ? "AI is live" : "AI is asleep"}
             </motion.h2>
           </AnimatePresence>

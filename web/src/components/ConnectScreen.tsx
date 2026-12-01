@@ -37,7 +37,7 @@ export function ConnectScreen({ state, onState }: { state: AppState; onState: (s
             <Sparkles size={34} />
           </div>
         </motion.div>
-        <h1 className="grad-text">let the ai cook</h1>
+        <h1>let the ai cook</h1>
         <p className="muted">Paste your Discord token, pick a channel, and let Claude or a Silk Compute model reply as you.</p>
 
         <div className="secret big">

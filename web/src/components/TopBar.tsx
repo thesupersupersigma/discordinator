@@ -22,7 +22,7 @@ export function TopBar({ state, online, onState }: { state: AppState; online: bo
           <BrainCircuit size={22} />
         </motion.span>
         <span className="brand-name">
-          discord<span className="grad-text">MCP</span>
+          discord<span className="accent-text">MCP</span>
         </span>
       </div>
 

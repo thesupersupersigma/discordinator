@@ -16,20 +16,8 @@ import { ToastProvider, useToast } from "./components/ui.tsx";
 export function App() {
   return (
     <ToastProvider>
-      <Background />
       <Shell />
     </ToastProvider>
-  );
-}
-
-function Background() {
-  return (
-    <div className="bg" aria-hidden>
-      <div className="blob b1" />
-      <div className="blob b2" />
-      <div className="blob b3" />
-      <div className="grain" />
-    </div>
   );
 }
 
