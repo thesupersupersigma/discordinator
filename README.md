@@ -1,4 +1,4 @@
-# discordMCP
+# discordinator
 
 A localhost control panel that lets **Claude** (Anthropic API) or a **Silk Compute** model reply in Discord as you. Paste your token, click the channels you want it to watch, pick a brain, hit play.
 
@@ -13,7 +13,7 @@ Everything is TypeScript: a zero-dependency Node server (`server/`) plus a React
 Needs **Node 22.18+** (Node 24 recommended; it runs `.ts` files directly).
 
 ```powershell
-cd C:\Users\thesupersupersigma\Desktop\project5\discordMCP
+cd C:\Users\thesupersupersigma\Desktop\project5discordinator
 npm install
 npm start
 ```

@@ -1,4 +1,4 @@
-// discordMCP — localhost control panel server. Run: node server/server.ts [--port 7171] [--no-open] [--dev]
+// discordinator — localhost control panel server. Run: node server/server.ts [--port 7171] [--no-open] [--dev]
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, sep } from "node:path";
@@ -18,7 +18,7 @@ const opt = (n: string, def: string) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : def;
 };
 if (hasFlag("help") || hasFlag("h")) {
-  console.log(`discordMCP — let an AI reply in Discord as you
+  console.log(`discordinator — let an AI reply in Discord as you
 
 Usage: npm start -- [options]      (or: node server/server.ts [options])
 
@@ -328,7 +328,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, HOST, async () => {
   const url = DEV ? "http://localhost:5173" : `http://localhost:${PORT}`;
-  console.log(`\n  discordMCP running → ${url}${DEV ? `  (API on :${PORT})` : ""}\n  (Ctrl+C to quit)\n`);
+  console.log(`\n  discordinator running → ${url}${DEV ? `  (API on :${PORT})` : ""}\n  (Ctrl+C to quit)\n`);
   if (cfg.discordToken) {
     connectDiscord()
       .then(() => broadcast("state", state()))
@@ -344,7 +344,7 @@ server.listen(PORT, HOST, async () => {
 server.on("error", (e: NodeJS.ErrnoException) => {
   if (e.code === "EADDRINUSE") {
     console.error(`
-  ✖ Port ${PORT} is already in use, probably by an older discordMCP that's still running.
+  ✖ Port ${PORT} is already in use, probably by an older discordinator that's still running.
     That old server would keep serving the panel with outdated code, so stop it first:
       • close the other terminal running it (or press Ctrl+C there), or
       • PowerShell:  Get-NetTCPConnection -LocalPort ${PORT} -State Listen | % { Stop-Process -Id $_.OwningProcess }

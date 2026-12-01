@@ -1,5 +1,5 @@
 {
-  "name": "discordmcp",
+  "name": "discordinator",
   "version": "0.2.0",
   "private": true,
   "description": "Localhost control panel that lets Claude or a Silk Compute model reply in Discord channels as you.",

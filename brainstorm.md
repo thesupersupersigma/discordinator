@@ -1,4 +1,6 @@
-# discordMCP — Brainstorm & Design Doc
+# discordinator — Brainstorm & Design Doc
+
+> **2026-11-30:** renamed from discordMCP (4.1, 1.13). Older notes below keep the old name.
 
 > A localhost panel that logs into Discord with your user token, lets you pick
 > servers/channels/DMs, and has an AI (Claude or a Silk Compute model) reply as

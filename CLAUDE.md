@@ -1,4 +1,4 @@
-# discordMCP — notes for Claude Code sessions
+# discordinator — notes for Claude Code sessions
 
 Localhost app that logs into Discord with the owner's user token and has Claude (Anthropic API) or a
 Silk Compute model reply as him in chosen channels. Owner: thesupersupersigma (always lowercase; never
