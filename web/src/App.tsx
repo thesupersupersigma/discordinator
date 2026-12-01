@@ -3,6 +3,8 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppState, ChannelInfo, GuildInfo } from "../../shared/types.ts";
 import { api, useLive } from "./api.ts";
+import { AlertBanner, beep } from "./components/AlertBanner.tsx";
+import { ExperimentPanel } from "./components/ExperimentPanel.tsx";
 import { ChannelList } from "./components/ChannelList.tsx";
 import { ConnectScreen } from "./components/ConnectScreen.tsx";
 import { DraftsPanel } from "./components/DraftsPanel.tsx";
@@ -22,8 +24,19 @@ export function App() {
 }
 
 function Shell() {
-  const { state, setState, logs, setLogs, online } = useLive();
+  const { state, setState, logs, setLogs, online } = useLive(beep);
+  const toast = useToast();
   const onState = (s: AppState) => setState(s);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || !e.shiftKey || e.code !== "KeyK") return;
+      e.preventDefault();
+      api.kill("all", true).then(onState, (err: Error) => toast(err.message, "error"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (!state) {
     return (
@@ -36,6 +49,7 @@ function Shell() {
   return (
     <>
       <TopBar state={state} online={online} onState={onState} />
+      <AlertBanner state={state} onState={onState} />
       <AnimatePresence mode="wait">
         {!state.user ? (
           <ConnectScreen key="connect" state={state} onState={onState} />
@@ -93,6 +107,7 @@ function Workspace({ state, onState, logs, clearLogs }: { state: AppState; onSta
         <div className="col col-live">
           <RunPanel state={state} onState={onState} />
           <DraftsPanel drafts={state.drafts} />
+          <ExperimentPanel state={state} onState={onState} />
           <LogFeed logs={logs} onClear={clearLogs} />
         </div>
       </div>

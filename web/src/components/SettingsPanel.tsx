@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { AtSign, Bot, Brain, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RotateCcw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
+import { AtSign, Bot, Brain, Siren, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RotateCcw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppState, ProviderId, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
@@ -23,6 +23,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   const [testing, setTesting] = useState(false);
   useEffect(() => setTag(c.aiTag), [c.aiTag]);
   useEffect(() => setBlocked(c.blockedWords), [c.blockedWords]);
+  const [keywords, setKeywords] = useState(c.suspicionKeywords);
+  useEffect(() => setKeywords(c.suspicionKeywords), [c.suspicionKeywords]);
 
   const provider = state.providers[c.provider];
   const keySaved = c.has[provider.keyField];
@@ -93,6 +95,18 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         />
         <Field label="Extra blocked words" hint="One per line or comma-separated. Any AI reply containing one gets retried, then dropped.">
           <textarea rows={2} value={blocked} placeholder="(none)" onChange={(e) => setBlocked(e.target.value)} onBlur={() => blocked !== c.blockedWords && set({ blockedWords: blocked })} />
+        </Field>
+      </Card>
+
+      <Card title="Alerts" icon={<Siren size={18} />} delay={0.14}>
+        <Switch checked={c.detectMinors} onChange={(v) => set({ detectMinors: v })} label="Someone says they're under 18" hint="Alerts you, blocks nothing. Their age is never saved." />
+        <Switch checked={c.dmsInRuns} onChange={(v) => set({ dmsInRuns: v })} label="Answer DMs during runs" hint="Off: the AI leaves DMs alone while a run is active, and alerts you." />
+        <div className="hint">Always on: a reply to a possible crisis message waits in Drafts for you. Filter catches are alerted too while the filter is on.</div>
+        <Slider label="Pause when one person asks if it's a bot" value={c.pressRepeat} min={1} max={10} unit="×" onCommit={(v) => set({ pressRepeat: v })} />
+        <Slider label="…or this many different people ask" value={c.pressPeople} min={1} max={10} onCommit={(v) => set({ pressPeople: v })} />
+        <Slider label="…within" value={c.pressWindowMin} min={1} max={60} unit=" min" onCommit={(v) => set({ pressWindowMin: v })} />
+        <Field label="Extra suspicion keywords" hint="One per line or comma-separated. Counted as hints when aimed at the account.">
+          <textarea rows={2} aria-label="Extra suspicion keywords" value={keywords} placeholder="(none)" onChange={(e) => setKeywords(e.target.value)} onBlur={() => keywords !== c.suspicionKeywords && set({ suspicionKeywords: keywords })} />
         </Field>
       </Card>
 

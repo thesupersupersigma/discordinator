@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AtSign, Hash, Play, Radio, Square, X, Zap } from "lucide-react";
+import { AtSign, Hash, OctagonX, Play, Radio, Square, X, Zap } from "lucide-react";
 import { useState } from "react";
 import type { AppState } from "../../../shared/types.ts";
 import { api } from "../api.ts";
@@ -41,8 +41,8 @@ export function RunPanel({ state, onState }: { state: AppState; onState: (s: App
 
         <div className="run-info">
           <AnimatePresence mode="wait">
-            <motion.h2 key={String(running)} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className={running ? "accent-text" : ""}>
-              {running ? "AI is live" : "AI is asleep"}
+            <motion.h2 key={`${running} ${c.killAll}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className={c.killAll ? "killed-text" : running ? "accent-text" : ""}>
+              {c.killAll ? "Kill switch is on" : running ? "AI is live" : "AI is asleep"}
             </motion.h2>
           </AnimatePresence>
           <div className="chips">
@@ -66,7 +66,7 @@ export function RunPanel({ state, onState }: { state: AppState; onState: (s: App
             <motion.div
               key={w.id}
               layout
-              className="watch-chip"
+              className={`watch-chip ${c.stoppedChannels[w.id] ? "stopped" : ""}`}
               initial={{ opacity: 0, scale: 0.6 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.6 }}
@@ -80,6 +80,15 @@ export function RunPanel({ state, onState }: { state: AppState; onState: (s: App
               <button className="icon-btn zap" title="Make the AI reply right now" onClick={act(() => api.replyNow(w.id), "on it…")}>
                 <Zap size={14} />
               </button>
+              {c.stoppedChannels[w.id] ? (
+                <button className="icon-btn resume" title="Let the AI back in here" aria-label={`Resume AI in ${w.name}`} onClick={act(async () => onState(await api.kill("channel", false, w)))}>
+                  <Play size={14} />
+                </button>
+              ) : (
+                <button className="icon-btn" title="Kill switch for this channel" aria-label={`Stop the AI in ${w.name}`} onClick={act(async () => onState(await api.kill("channel", true, w)))}>
+                  <OctagonX size={14} />
+                </button>
+              )}
               <button className="icon-btn" title="Stop watching" onClick={act(async () => onState(await api.watch(w, false)))}>
                 <X size={14} />
               </button>

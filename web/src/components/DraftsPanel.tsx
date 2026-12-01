@@ -20,7 +20,7 @@ function DraftCard({ d }: { d: Draft }) {
   return (
     <motion.div
       layout
-      className="draft"
+      className={`draft ${d.held ? "held" : ""}`}
       initial={{ opacity: 0, y: 20, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, x: 80, transition: { duration: 0.25 } }}
@@ -30,6 +30,7 @@ function DraftCard({ d }: { d: Draft }) {
         <span className="draft-where">{d.channelLabel}</span>
         <span className="muted">{new Date(d.createdAt).toLocaleTimeString()}</span>
       </div>
+      {d.held && <div className="draft-held">Possible crisis message. Only sent if you send it.</div>}
       {d.replyToText && (
         <div className="draft-reply">
           <CornerDownRight size={13} /> {d.replyToText}

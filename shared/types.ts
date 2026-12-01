@@ -62,7 +62,7 @@ export interface Alert {
   id: string;
   t: number;
   kind: "pressing" | "crisis" | "minor" | "dm" | "filter";
-  user: Person | null; // who it's about; offers their kill switch
+  user: Person | null; // who it's about
   channelId: string;
   channelLabel: string;
   reason: string;

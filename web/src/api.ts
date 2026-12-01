@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AppState, ChannelInfo, Draft, GuildInfo, LogEntry, WatchedChannel } from "../../shared/types.ts";
+import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LogEntry, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
@@ -25,6 +25,13 @@ export const api = {
   replyNow: (channelId: string) => call<{ ok: true }>("/api/reply-now", { channelId }),
   sendDraft: (id: string, content: string) => call<{ ok: true }>(`/api/drafts/${id}/send`, { content }),
   discardDraft: (id: string) => call<{ ok: true }>(`/api/drafts/${id}/discard`, {}),
+  alert: (id: string, action: "dismiss" | "takeover" | "resume") => call<AppState>(`/api/alerts/${id}/${action}`, {}),
+  kill: (scope: "all" | "channel" | "user", on: boolean, who?: { id: string; name?: string }) => call<AppState>(`/api/kill/${scope}`, { id: who?.id, name: who?.name, on }),
+  runs: () => call<RunInfo[]>("/api/runs"),
+  startRun: (name: string, notes: string) => call<AppState>("/api/runs/start", { name, notes }),
+  stopRun: () => call<AppState>("/api/runs/stop", {}),
+  runSummary: (id: string) => call<RunSummary>(`/api/runs/${id}/summary`),
+  exportRun: (id: string, withText: boolean) => call<{ dir: string }>(`/api/runs/${id}/export`, { withText }),
   models: (refresh: boolean) => call<string[]>(`/api/models${refresh ? "?refresh=1" : ""}`),
   testAi: () => call<{ text: string }>("/api/test-ai", {}),
 };
@@ -32,7 +39,7 @@ export const api = {
 export type LogItem = LogEntry & { id: number };
 
 /** Live state over Server-Sent Events. */
-export function useLive() {
+export function useLive(onAlert: (a: Alert) => void) {
   const [state, setState] = useState<AppState | null>(null);
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [online, setOnline] = useState(true);
@@ -45,6 +52,8 @@ export function useLive() {
     es.addEventListener("backlog", (e) => setLogs((JSON.parse(e.data) as LogEntry[]).map(tag)));
     es.addEventListener("log", (e) => setLogs((l) => [...l.slice(-299), tag(JSON.parse(e.data) as LogEntry)]));
     es.addEventListener("drafts", (e) => setState((s) => s && { ...s, drafts: JSON.parse(e.data) as Draft[] }));
+    es.addEventListener("live", (e) => setState((s) => s && { ...s, live: JSON.parse(e.data) as Live }));
+    es.addEventListener("alert", (e) => onAlert(JSON.parse(e.data) as Alert));
     es.addEventListener("gateway", (e) => setState((s) => s && { ...s, gateway: JSON.parse(e.data) as string }));
     es.onopen = () => setOnline(true);
     es.onerror = () => setOnline(false);

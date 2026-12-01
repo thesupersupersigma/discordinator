@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { BrainCircuit, LogOut, WifiOff } from "lucide-react";
+import { BrainCircuit, LogOut, OctagonX, Play, WifiOff } from "lucide-react";
 import type { AppState } from "../../../shared/types.ts";
 import { api, avatarUrl } from "../api.ts";
 import { Button, useAction } from "./ui.tsx";
@@ -31,6 +31,15 @@ export function TopBar({ state, online, onState }: { state: AppState; online: bo
           <span className="pill pill-err">
             <WifiOff size={14} /> panel lost the server
           </span>
+        )}
+        {state.config.killAll ? (
+          <Button className="kill" variant="primary" onClick={act(async () => onState(await api.kill("all", false)))}>
+            <Play size={16} /> Resume all
+          </Button>
+        ) : (
+          <Button className="kill" variant="danger" title="Stop the AI everywhere, right now (Ctrl+Shift+K)" onClick={act(async () => onState(await api.kill("all", true)))}>
+            <OctagonX size={16} /> Kill switch
+          </Button>
         )}
         {state.user && (
           <>
