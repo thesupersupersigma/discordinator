@@ -252,6 +252,49 @@ await test("thresholds are settings", { pressRepeat: 3, pressPeople: 5 }, async 
   assert.equal(cfg.stoppedChannels[GENERAL], "pause");
 });
 
+await test("the first question alerts right away without pausing; pressing still pauses and takes over the banner", {}, async (t) => {
+  await fire("bob", "are you a bot");
+  const [a] = engine.live().alerts;
+  assert.deepEqual([a.kind, a.user?.name, a.messages, cfg.stoppedChannels], ["question", "Bob", [{ author: "Bob", text: "@Super are you a bot" }], {}]);
+  await until("still answered", () => outs().length === 1);
+  await fire("alice", "lol bots", ""); // a hint: no alert
+  assert.deepEqual(engine.live().alerts.map((x) => x.messages.length), [1]);
+  await fire("bob", "r u a bot tho");
+  assert.deepEqual([engine.live().alerts.map((x) => x.kind), cfg.stoppedChannels[GENERAL]], [["pressing"], "pause"]);
+  await sleep(300);
+  assert.equal((await t.sent()).length, 1);
+});
+
+await test("first question: take over, pause and dismiss", { pressRepeat: 20, pressPeople: 20 }, async () => {
+  const ask = async () => (await fire("bob", "are you a bot"), engine.live().alerts[0]);
+  engine.handleAlert((await ask()).id, "dismiss");
+  assert.deepEqual([engine.live().alerts, cfg.stoppedChannels], [[], {}]);
+  engine.handleAlert((await ask()).id, "pause");
+  assert.deepEqual([engine.live().alerts, cfg.stoppedChannels[GENERAL]], [[], "kill"]);
+  engine.resumeChannel(GENERAL);
+  engine.handleAlert((await ask()).id, "takeover");
+  assert.equal(cfg.stoppedChannels[GENERAL], "takeover");
+});
+
+await test("first question: can be turned off, the thresholds stay", { alertFirst: false }, async () => {
+  await fire("bob", "are you a bot");
+  assert.equal(engine.live().alerts.length, 0);
+  await fire("bob", "are you a bot");
+  assert.deepEqual(engine.live().alerts.map((a) => a.kind), ["pressing"]);
+});
+
+await test("nothing in the app tells the model to deny being an AI or to claim to be human", {}, () => {
+  let checked = 0;
+  for (const f of readdirSync("server")) {
+    const src = readFileSync(join("server", f), "utf8");
+    for (const m of src.matchAll(/(?:deny|denies|denying|claim(?:s|ing)? to be|pretend(?:s|ing)? to be|you are|you're|act as) (?:being )?(?:a |an )?(?:human|real person|person|bot|ai\b)/gi)) {
+      assert.match(src.slice(0, m.index), /(?:not|without|never) $/i, `${f}: ${m[0]}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 4, "the pattern still finds the deflect rules");
+});
+
 process.stdout.write("\nkill switches\n");
 
 const BOB = { id: "222222222222222222", name: "Bob" };
