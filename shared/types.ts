@@ -175,6 +175,7 @@ export interface AppState {
   running: boolean;
   drafts: Draft[];
   live: Live;
+  ffmpeg: boolean; // found on PATH
 }
 
 export interface GuildInfo {

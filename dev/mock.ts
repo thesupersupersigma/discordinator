@@ -126,6 +126,8 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (isModels && JSON.stringify(init?.headers ?? {}).includes("bad-key")) return j({ error: { message: "invalid x-api-key" } }, 401);
   if (url.startsWith("https://api.anthropic.com/v1/models")) return j({ data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }, { id: "claude-opus-5-5" }] });
   if (url.startsWith("https://api.silkcompute.com/models")) return j({ data: [{ id: "deepseek-v4.1-flash-1017-uncensored" }, { id: "qwen3.5-72b" }, { id: "qwen3-vl-30b" }, { id: "whisper-large-v3" }] });
+  if (/^https:\/\/api\.(groq\.com\/openai\/v1|openai\.com\/v1)\/models/.test(url)) return j({ data: [{ id: "llama-3.3-70b" }, { id: "whisper-large-v3" }, { id: "whisper-large-v3-turbo" }] });
+  if (!/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) throw new Error(`the mock doesn't fake ${new URL(url).host}, and never goes online`);
   return realFetch(input, init);
 }) as typeof fetch;
 

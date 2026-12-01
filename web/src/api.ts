@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LogEntry, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
+import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LogEntry, ProviderId, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
@@ -32,7 +32,7 @@ export const api = {
   stopRun: () => call<AppState>("/api/runs/stop", {}),
   runSummary: (id: string) => call<RunSummary>(`/api/runs/${id}/summary`),
   exportRun: (id: string, withText: boolean) => call<{ dir: string }>(`/api/runs/${id}/export`, { withText }),
-  models: (refresh: boolean) => call<string[]>(`/api/models${refresh ? "?refresh=1" : ""}`),
+  models: (of: ProviderId | "stt", refresh: boolean) => call<string[]>(`/api/models?of=${of}${refresh ? "&refresh=1" : ""}`),
   testAi: () => call<{ text: string }>("/api/test-ai", {}),
 };
 

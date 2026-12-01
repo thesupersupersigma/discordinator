@@ -3,6 +3,7 @@ import { AtSign, Bot, Brain, Siren, ShieldCheck, FlaskConical, Hand, MessagesSqu
 import { useEffect, useState } from "react";
 import type { AppState, ProviderId, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { MediaCard } from "./MediaCard.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Button, Card, Field, SecretInput, Segmented, Slider, Switch, useToast } from "./ui.tsx";
 
@@ -57,7 +58,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           <Field label={`${provider.label} API key`}>
             <SecretInput saved={keySaved} placeholder={c.provider === "silk" ? "sk-… from silkcompute.com" : "sk-ant-…"} onSave={(v) => set({ [provider.keyField]: v }).then(() => setKeyRev((n) => n + 1))} />
           </Field>
-          <ModelPicker key={keyRev} value={c.model} keySaved={keySaved} onPick={(model) => set({ model })} />
+          <ModelPicker key={keyRev} of={c.provider} value={c.model} keySaved={keySaved} onPick={(model) => set({ model })} />
           <Button onClick={test} loading={testing} disabled={!keySaved}>
             <FlaskConical size={16} /> Test it
           </Button>
@@ -97,6 +98,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           <textarea rows={2} value={blocked} placeholder="(none)" onChange={(e) => setBlocked(e.target.value)} onBlur={() => blocked !== c.blockedWords && set({ blockedWords: blocked })} />
         </Field>
       </Card>
+
+      <MediaCard state={state} set={set} keyRev={keyRev} />
 
       <Card title="Alerts" icon={<Siren size={18} />} delay={0.14}>
         <Switch checked={c.detectMinors} onChange={(v) => set({ detectMinors: v })} label="Someone says they're under 18" hint="Alerts you, blocks nothing. Their age is never saved." />

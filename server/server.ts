@@ -7,9 +7,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { complete, listModels, PROVIDERS } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
 import type { Alert, AppState, ProviderId } from "../shared/types.ts";
-import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
+import { applyPatch, loadConfig, publicConfig, saveConfig, sttKeyFor, type Config, type WatchedChannel } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
 import { exportRun } from "./export.ts";
+import { findFfmpeg } from "./ffmpeg.ts";
 import { notify } from "./notify.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 
@@ -30,7 +31,7 @@ Usage: npm start -- [options]      (or: node server/server.ts [options])
   --dev          also trust the Vite dev server origin (localhost:5173); used by "npm run dev"
   --help         show this
 
-Env vars (optional, override config.json): DISCORD_TOKEN, ANTHROPIC_API_KEY, SILK_API_KEY`);
+Env vars (optional, override config.json): DISCORD_TOKEN, ANTHROPIC_API_KEY, SILK_API_KEY, STT_API_KEY`);
   process.exit(0);
 }
 const PORT = Number(opt("port", process.env.PORT ?? "7171"));
@@ -46,7 +47,7 @@ let dc: DiscordClient | null = null;
 let gatewayState = "closed";
 const sse = new Set<ServerResponse>();
 const logRing: unknown[] = [];
-const modelCache = new Map<ProviderId, { key: string; models: string[] }>(); // a new key invalidates its provider's entry
+const modelCache = new Map<ProviderId | "stt", { key: string; models: string[] }>(); // a new key (or server) invalidates its provider's entry
 
 function broadcast(event: string, data: unknown) {
   if (event === "log") {
@@ -66,6 +67,10 @@ const engine: Engine = new Engine(() => cfg, () => dc, (event, data) => {
   broadcast("state", state());
 });
 const resumedRun = runs.resume();
+void findFfmpeg().then((found) => {
+  engine.media.ffmpeg = found;
+  broadcast("state", state());
+});
 if (resumedRun) engine.log("info", `run "${resumedRun}" is still active`);
 
 function setCfg(next: Config) {
@@ -83,6 +88,7 @@ function state(): AppState {
     running: engine.running,
     drafts: [...engine.drafts.values()],
     live: engine.live(),
+    ffmpeg: engine.media.ffmpeg,
   };
 }
 
@@ -313,12 +319,15 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["GET", /^\/api\/models$/, async (req, res) => {
-    const provider = cfg.provider;
-    const key = cfg[PROVIDERS[provider].keyField];
-    let hit = modelCache.get(provider);
-    if (hit?.key !== key || req.url?.endsWith("?refresh=1")) {
-      hit = { key, models: await listModels(provider, key) };
-      modelCache.set(provider, hit);
+    const q = new URL(req.url ?? "", "http://x").searchParams;
+    const of = q.get("of");
+    if (of !== "anthropic" && of !== "silk" && of !== "stt") throw new Error("Whose models?");
+    const apiKey = of === "stt" ? sttKeyFor(cfg) : cfg[PROVIDERS[of].keyField];
+    const key = of === "stt" ? `${cfg.sttUrl} ${apiKey}` : apiKey;
+    let hit = modelCache.get(of);
+    if (hit?.key !== key || q.get("refresh")) {
+      hit = { key, models: await listModels(of, apiKey, cfg.sttUrl) };
+      modelCache.set(of, hit);
     }
     json(res, 200, hit.models);
   }],

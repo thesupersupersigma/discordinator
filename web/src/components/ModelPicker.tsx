@@ -1,13 +1,23 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Loader2, PencilLine, RefreshCw, Search } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import type { ProviderId } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { Field } from "./ui.tsx";
 
 const CUSTOM = "\0custom"; // the "use a custom model ID" row; can't collide with a real ID
 
 /** Searchable model dropdown. Loads the provider's list when it mounts (remount it when the provider or key changes). */
-export function ModelPicker({ value, keySaved, onPick }: { value: string; keySaved: boolean; onPick: (model: string) => void }) {
+export function ModelPicker({ of, value, keySaved, onPick, label = "Model", suggest, noneText }: {
+  of: ProviderId | "stt";
+  value: string;
+  keySaved: boolean;
+  onPick: (model: string) => void;
+  label?: string;
+  suggest?: RegExp; // matching models are listed first
+  noneText?: string; // shown when none match
+}) {
+  const id = useId();
   const [models, setModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +34,7 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
     setLoading(true);
     setError(null);
     try {
-      const list = await api.models(refresh);
+      const list = await api.models(of, refresh);
       if (alive.current) setModels(list);
     } catch (e) {
       if (alive.current) setError((e as Error).message);
@@ -39,14 +49,16 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
   }, [keySaved]);
 
   const q = query.trim();
-  const all = models.includes(value) ? models : [value, ...models];
+  const fits = (m: string) => !!suggest?.test(m);
+  const listed = models.includes(value) || !value ? models : [value, ...models];
+  const all = suggest ? [...listed.filter(fits), ...listed.filter((m) => !fits(m))] : listed;
   const rows = [...(custom ? [] : all.filter((m) => m.toLowerCase().includes(q.toLowerCase()))), CUSTOM];
 
   useEffect(() => {
     if (open) search.current?.focus(); // not autoFocus: reopening during the exit animation reuses the input
   }, [open]);
   useEffect(() => {
-    if (open) document.getElementById(`model-opt-${active}`)?.scrollIntoView({ block: "nearest" });
+    if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: "nearest" });
   }, [open, active]);
 
   const show = () => {
@@ -81,8 +93,8 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
 
   return (
     <Field
-      label="Model"
-      hint={!keySaved ? "Save an API key above to pick a model." : error ? <span className="err-text" role="alert">Couldn't load models: {error}</span> : undefined}
+      label={label}
+      hint={!keySaved ? "Save an API key above to pick a model." : error ? <span className="err-text" role="alert">Couldn't load models: {error}</span> : noneText && models.length > 0 && !models.some(fits) ? noneText : undefined}
       right={
         <button type="button" className="link" onClick={() => load(true)} disabled={!keySaved || loading} title="Fetch the provider's model list again">
           <RefreshCw size={13} className={loading ? "spin" : ""} /> refresh
@@ -90,8 +102,8 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
       }
     >
       <div className="picker" ref={root} onBlur={(e) => !root.current?.contains(e.relatedTarget) && setOpen(false)}>
-        <button type="button" ref={trigger} className="picker-btn" disabled={!keySaved} aria-haspopup="listbox" aria-expanded={open} aria-label={`Model: ${value}`} onClick={() => (open ? close() : show())} onKeyDown={(e) => e.key === "ArrowDown" && (e.preventDefault(), show())}>
-          <span className="picker-value">{value}</span>
+        <button type="button" ref={trigger} className="picker-btn" disabled={!keySaved} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${value || "none"}`} onClick={() => (open ? close() : show())} onKeyDown={(e) => e.key === "ArrowDown" && (e.preventDefault(), show())}>
+          <span className="picker-value">{value || "Pick a model"}</span>
           {loading ? (
             <Loader2 size={16} className="spin" />
           ) : (
@@ -110,8 +122,8 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
                   role="combobox"
                   aria-label={custom ? "Custom model ID" : "Search models"}
                   aria-expanded
-                  aria-controls="model-list"
-                  aria-activedescendant={`model-opt-${active}`}
+                  aria-controls={`${id}-list`}
+                  aria-activedescendant={`${id}-${active}`}
                   value={query}
                   placeholder={custom ? "Type a model ID, then Enter" : "Search models"}
                   onChange={(e) => {
@@ -124,10 +136,10 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
                 />
               </div>
               {/* keep focus in the search box when a row or the scrollbar is clicked */}
-              <div className="picker-list" id="model-list" role="listbox" aria-label="Models" onMouseDown={(e) => e.preventDefault()}>
+              <div className="picker-list" id={`${id}-list`} role="listbox" aria-label="Models" onMouseDown={(e) => e.preventDefault()}>
                 {loading && !models.length && <div className="empty">Loading models…</div>}
                 {rows.map((m, i) => (
-                  <div key={m} id={`model-opt-${i}`} role="option" aria-selected={m === value} className={`picker-opt ${i === active ? "active" : ""} ${m === CUSTOM ? "custom" : ""}`} onMouseMove={() => setActive(i)} onClick={() => pick(m)}>
+                  <div key={m} id={`${id}-${i}`} role="option" aria-selected={m === value} className={`picker-opt ${i === active ? "active" : ""} ${m === CUSTOM ? "custom" : ""}`} onMouseMove={() => setActive(i)} onClick={() => pick(m)}>
                     {m === CUSTOM ? (
                       <>
                         <PencilLine size={14} /> {q ? `Use “${q}” as a custom model ID` : "Use a custom model ID…"}
@@ -135,6 +147,7 @@ export function ModelPicker({ value, keySaved, onPick }: { value: string; keySav
                     ) : (
                       <>
                         <span className="picker-value">{m}</span>
+                        {fits(m) && <span className="hint">suggested</span>}
                         {m === value && <Check size={14} />}
                       </>
                     )}

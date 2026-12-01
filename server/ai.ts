@@ -44,13 +44,15 @@ export async function readError(res: Response): Promise<string> {
   }
 }
 
-export async function listModels(provider: ProviderId, apiKey: string): Promise<string[]> {
-  if (!apiKey) throw new Error(`No ${PROVIDERS[provider].label} API key set`);
+/** "stt" = the speech-to-text server, which may not need a key. */
+export async function listModels(of: ProviderId | "stt", apiKey: string, sttUrl: string): Promise<string[]> {
+  const label = of === "stt" ? "Speech-to-text server" : PROVIDERS[of].label;
+  if (!apiKey && of !== "stt") throw new Error(`No ${label} API key set`);
   const res =
-    provider === "anthropic"
+    of === "anthropic"
       ? await fetch(`${ANTHROPIC}/models?limit=100`, { headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } })
-      : await fetch(`${SILK}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
-  if (!res.ok) throw new Error(`${PROVIDERS[provider].label} /models → ${res.status}: ${await readError(res)}`);
+      : await fetch(`${of === "stt" ? sttUrl : SILK}/models`, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+  if (!res.ok) throw new Error(`${label} /models → ${res.status}: ${await readError(res)}`);
   const j = (await res.json()) as { data?: { id: string }[] };
   return (j.data ?? []).map((m) => m.id);
 }
