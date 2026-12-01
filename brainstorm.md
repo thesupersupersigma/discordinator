@@ -601,6 +601,22 @@ optional "scan this address".
   config.json when the VPN is off, but nothing is sent there until it's back or the opt-in is ticked. So addresses that
   need the opt-in aren't dropped on load anymore (supersedes that part of 1.22a): they're blocked when used.
 
+### 1.25 Task 09 scope: persona, timing, schedule, lurker — 2026-12-01
+`prompts/09_persona_timing_lurker.md` (the realism pieces from 2.1):
+- **Persona sheet** (owner-written, per server) + **self-facts** the account
+  has said about itself, kept consistent and not stripped by the people-notes
+  filter (fixes Task 06's "never contradicts itself only half works").
+  Persona age must be 18+ or unspecified (Claude's call: an adult-run AI
+  account shouldn't present itself as a minor).
+- **Human timing:** notice delay (short when recently active, long when not),
+  reading time, occasional missed messages, all capped and cancellable.
+- **Weekly schedule** with jitter; pings while "away" answered later if still
+  fresh; optional presence sync (off by default, it changes the account's
+  real status).
+- **Lurker mode** (off by default): chime in on active conversations,
+  reactions (server's own emoji or unicode only), optional topic starter
+  with a daily cap; all tagged in runs to compare detection with/without.
+
 ---
 
 ## 2. Under Consideration
@@ -741,6 +757,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (night)**: Task 09 written (1.25: persona, timing, schedule,
+  lurker mode).
 
 - **2026-12-01 (night)**: Task 07's section renumbered 1.22 → 1.22a (it
   clashed with "1.22 Task 06 built"); references updated.
