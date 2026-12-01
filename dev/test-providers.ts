@@ -31,7 +31,7 @@ const during = async (f: () => unknown) => {
   await f();
   return (await mock()).requests.slice(before);
 };
-const ask = (c: typeof DEFAULTS, provider: string, model = "m") => complete(c, { provider, model, maxTokens: 50, system: "s", user: "u" });
+const ask = (c: typeof DEFAULTS, provider: string, model = "m") => complete(c, { provider, model, maxTokens: 50, system: "s", user: "u" }).then((a) => a.text);
 const withKey = (id: string, key = `${id}-SECRET`) => ({ ...DEFAULTS, providerKeys: { [id]: key } });
 const STT_PROVIDERS = ["openai", "openrouter", "groq", "together", "mistral", "deepinfra", "ollama", "llamacpp", "koboldcpp", "vllm", "textgen", "localai", "whispercpp", "speaches", "custom", "custom2"];
 

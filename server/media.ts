@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config, Deleted, MediaUsage } from "../shared/types.ts";
-import { ask, complete, ProviderError, seesPictures, type Picture } from "./ai.ts";
+import { ask, ProviderError, seesPictures, type Answer, type CompleteOpts, type Picture } from "./ai.ts";
 import { DATA, erase } from "./data.ts";
 import { minorSignal } from "./detectors.ts";
 import type { DMessage } from "./discord.ts";
@@ -146,13 +146,15 @@ export class Media {
   ffmpeg = false; // set by server.ts once found
   usage: Record<string, MediaUsage> = {};
   private getCfg: () => Config;
+  private complete: (o: CompleteOpts) => Promise<Answer>;
   private known = new Map<string, string>(); // key → text
   private failed = new Map<string, number>(); // key → don't try again before
   private busy = new Map<string, Promise<void>>();
   private wipes = 0; // what was started before one doesn't write anything after it
 
-  constructor(getCfg: () => Config) {
+  constructor(getCfg: () => Config, complete: (o: CompleteOpts) => Promise<Answer>) {
     this.getCfg = getCfg;
+    this.complete = complete;
     try {
       rmSync(TMP, { recursive: true, force: true }); // left behind by a crash
       mkdirSync(TMP, { recursive: true });
@@ -308,7 +310,7 @@ export class Media {
     if (!this.visionReady(cfg)) throw new Error("no vision model is set up");
     r.provider = `${cfg.visionProvider}:${cfg.visionModel}`;
     this.count("visionCalls", 1);
-    const text = await complete(cfg, { provider: cfg.visionProvider, model: cfg.visionModel, maxTokens: 250, system: CAPTION, user: "Write the caption.", pictures, cloudMs: 30_000 });
+    const { text } = await this.complete({ provider: cfg.visionProvider, model: cfg.visionModel, maxTokens: 250, system: CAPTION, user: "Write the caption.", pictures, cloudMs: 30_000 });
     if (!text.trim()) throw new Error("the vision model answered nothing");
     return plain(text, 700);
   }

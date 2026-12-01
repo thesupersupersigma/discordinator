@@ -44,7 +44,14 @@ export function LogFeed({ logs, onClear }: { logs: LogItem[]; onClear: () => voi
               <span className="log-time">{new Date(l.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
               <span className="log-tag">{l.msg?.by === "ai" ? "AI sent" : l.msg?.by === "you" ? "you sent" : (TAG[l.level] ?? l.level)}</span>
               <span className="log-text">
-                <span className="log-words">{l.text}</span>
+                {l.thinking ? (
+                  <details>
+                    <summary>{l.text}</summary>
+                    {l.thinking}
+                  </details>
+                ) : (
+                  <span className="log-words">{l.text}</span>
+                )}
                 {l.msg?.deleted && <span className="log-gone"> deleted</span>}
               </span>
               {l.msg && l.msg.by !== "them" && !l.msg.deleted && (

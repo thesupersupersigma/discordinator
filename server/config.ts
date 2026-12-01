@@ -43,6 +43,7 @@ export const DEFAULTS: Config = {
   debugEcho: "off",
   debugChannel: null,
   debugLevel: "info",
+  showThinking: false,
   slurFilter: true,
   blockedWords: "",
   suspicionKeywords: "",
@@ -334,6 +335,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "ignoreBots":
       case "saveSecrets":
       case "slurFilter":
+      case "showThinking":
       case "aiTagNewline":
         next[k] = !!v;
         break;

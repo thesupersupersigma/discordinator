@@ -1,6 +1,6 @@
 // The auto-reply engine: decides when to reply, builds the prompt, and sends (or drafts) the message.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { complete, type Picture } from "./ai.ts";
+import { complete, type Answer, type CompleteOpts, type Picture } from "./ai.ts";
 import { isLocal, labelOf } from "./providers.ts";
 import type { Alert, Config, Draft, Live, LogLevel, LogMessage, Part, Person, StopReason, WatchedChannel } from "../shared/types.ts";
 import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
@@ -161,11 +161,11 @@ export class Engine {
     this.setCfg = setCfg;
     this.runs = runs;
     this.getCfg = getCfg;
-    this.media = new Media(getCfg);
+    this.media = new Media(getCfg, (o) => this.complete(this.getCfg(), o));
     this.getDc = getDc;
     this.emit = emit;
     this.echo = new Echo(getCfg, getDc, (text) => this.log("error", text, { quiet: true }));
-    this.memory = new Memory({ getCfg, getDc, text: (m) => this.text(m), log: (level, text) => this.log(level, text), onMinor: (m) => this.minor(m.author, m.member), dmsOff: () => this.runs.active && !this.getCfg().dmsInRuns });
+    this.memory = new Memory({ getCfg, getDc, complete: (o) => this.complete(this.getCfg(), o), text: (m) => this.text(m), log: (level, text) => this.log(level, text), onMinor: (m) => this.minor(m.author, m.member), dmsOff: () => this.runs.active && !this.getCfg().dmsInRuns });
   }
 
   get running() {
@@ -180,11 +180,19 @@ export class Engine {
   }
 
   /** `hush`: comes from the under-18 or crisis detector. `quiet`: about the debug echo itself. */
-  log(level: LogLevel, text: string, { hush = false, quiet = false, msg }: { hush?: boolean; quiet?: boolean; msg?: LogMessage } = {}) {
-    this.emit("log", { t: Date.now(), level, text, ...(msg && { msg }) });
+  log(level: LogLevel, text: string, { hush = false, quiet = false, msg, thinking }: { hush?: boolean; quiet?: boolean; msg?: LogMessage; thinking?: string } = {}) {
+    this.emit("log", { t: Date.now(), level, text, ...(msg && { msg }), ...(thinking && { thinking }) });
     if (!quiet) this.echo.push(level, text, this.here.getStore() ?? null, hush);
     const tag = level.toUpperCase().padEnd(5);
     console.log(`[${new Date().toLocaleTimeString()}] ${tag} ${text}`);
+  }
+
+  /** Every request to a model goes through here. */
+  async complete(cfg: Config, o: CompleteOpts): Promise<Answer> {
+    const a = await complete(cfg, o);
+    if (a.thinking && cfg.showThinking) this.log("ai", `${o.model}'s thinking`, { quiet: true, thinking: a.thinking }); // quiet: never in Discord
+    if (a.onlyThought) this.log("warn", `model only thought, no answer (${o.model}). Raise “Max reply tokens”: its thinking counts too`);
+    return a;
   }
 
   live(): Live {
@@ -812,7 +820,7 @@ export class Engine {
         const system = fill(prompt) + guard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
-          return complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
+          return this.complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
         };
         // a local model can take minutes: keep "is typing…" up, if what it writes is going to be sent
         const mayType = () => !signal.aborted && !this.blocked(w.id) && (!triggers || this.mayAutoReply(w)) && !all.some((m) => this.userKilled(m.author.id));
@@ -820,7 +828,7 @@ export class Engine {
         const typing = isLocal(cfg, cfg.provider) && cfg.typingSim && cfg.sendMode === "auto" && !crisis.size;
         if (typing) type();
         const timer = typing ? setInterval(type, 8000) : undefined; // Discord hides it after 10 s
-        const raw = await ask().catch((e: Error) => {
+        const { text: raw, onlyThought } = await ask().catch((e: Error) => {
           if (!pictures.length || signal.aborted) throw e;
           this.log("warn", `${e.message}. Trying again without the pictures`); // the model may not be able to see after all
           pictures = [];
@@ -869,7 +877,7 @@ export class Engine {
           }
           return !check.blocked && !leak;
         });
-        if (!drafted.length) this.log("ai", `model chose to stay quiet (SKIP)`);
+        if (!drafted.length && !onlyThought) this.log("ai", `model chose to stay quiet (SKIP)`);
         if (answers.length === drafted.length) break;
       }
 

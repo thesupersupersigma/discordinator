@@ -21,6 +21,8 @@
 // MOCK_STT="text" / MOCK_CAPTION="text" → what the fake speech-to-text / vision model answer; MOCK_STT_FAIL=500 and
 // MOCK_VISION_FAIL=500 → they fail with that status. Tests put real files in globalThis.__files (path → Buffer).
 // MOCK_NOTES='{"server":{"about":"frogs"},"people":{"P1":{"into":"frogs"}}}' → what the summarizer answers.
+// MOCK_THINKING="hm" → every model also sends that as separate thinking, with 77 reasoning tokens. MOCK_NO_REASONING=1 →
+// requests with a reasoning setting get a 400.
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 // Running on "this PC": LM Studio (:1234), Ollama (:11434) and whisper.cpp (:8080); every other local port refuses. Tests
 // change that with globalThis.__up, and __lan (hosts that are another PC). MOCK_OLLAMA_OLD=1 → Ollama only has /api/tags. No real local server is ever contacted.
@@ -166,18 +168,24 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const isOpenAI = base && pathname.endsWith("/chat/completions");
   if (isAnthropic || isOpenAI) {
     const body = JSON.parse(init.body);
+    const thought = process.env.MOCK_THINKING;
+    const answer = (text: string) =>
+      isAnthropic
+        ? j({ content: [...(thought ? [{ type: "thinking", thinking: thought }] : []), { type: "text", text }], ...(thought && { usage: { output_tokens_details: { thinking_tokens: 77 } } }) })
+        : j({ choices: [{ message: { content: text, ...(thought && { reasoning_content: thought }) } }], ...(thought && { usage: { completion_tokens_details: { reasoning_tokens: 77 } } }) });
+    if (process.env.MOCK_NO_REASONING && /reasoning|thinking|output_config/.test(Object.keys(body).join())) return j({ error: { message: "Unrecognized request argument supplied: reasoning_effort" } }, 400);
     const pictures = /"type":"image(?:_url)?"/.test(init.body);
     if (pictures && process.env.MOCK_VISION_FAIL) return j({ error: { message: "can't read that" } }, Number(process.env.MOCK_VISION_FAIL));
     if (pictures && /caption/i.test(JSON.stringify([body.system, body.messages[0]]).slice(0, 400))) {
       captions.push(body);
       const text = process.env.MOCK_CAPTION ?? "a cat staring at a laptop";
-      return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
+      return answer(text);
     }
     if (/You keep short notes/.test(JSON.stringify([body.system, body.messages[0]]))) {
       summaries.push(body);
       if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS), init?.signal);
       const text = process.env.MOCK_NOTES ?? '{"server":{"about":"A server about Roblox games."},"people":{"P1":{"into":"Roblox."}}}';
-      return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
+      return answer(text);
     }
     prompts.push(body);
     const c = (G.__calls = (G.__calls ?? 0) + 1);
@@ -188,7 +196,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (process.env.MOCK_TEXT) text = process.env.MOCK_TEXT;
     if (process.env.MOCK_BAD === "1" && c === 1) text = "he said n" + "i" + "gg" + "ers lmao";
     if (process.env.MOCK_BAD === "2") text = "n 1 g g a";
-    return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
+    return answer(text);
   }
   const list = (...ids: string[]) => (modelFetches++, j({ object: "list", data: ids.map((id) => ({ id })) }));
   if (url === "http://localhost:8080/health") return j({ status: "ok" });

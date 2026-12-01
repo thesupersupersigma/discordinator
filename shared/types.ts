@@ -112,6 +112,7 @@ export interface Config {
   debugEcho: "off" | "channel" | "same"; // post the activity log into Discord: to debugChannel, or where each thing happened
   debugChannel: WatchedChannel | null;
   debugLevel: "error" | "warn" | "info" | "all"; // and everything more important
+  showThinking: boolean; // put what the model thought in the activity log; only ever there
   slurFilter: boolean; // block the n-word (and dodges of it) in AI output
   blockedWords: string; // extra blocked words, one per line or comma-separated
   suspicionKeywords: string; // extra words that count as a hint, one per line or comma-separated
@@ -240,6 +241,7 @@ export interface LogEntry {
   level: LogLevel;
   text: string;
   msg?: LogMessage;
+  thinking?: string; // what a model thought, shown collapsed
 }
 
 /** The Discord message a log line is about. */

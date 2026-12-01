@@ -4,6 +4,7 @@
 import type { Config, LocalServer, ProviderId } from "../shared/types.ts";
 import { LOOKS_VISION } from "../shared/models.ts";
 import { isIPv6 } from "node:net";
+import { splitThinking } from "./thinking.ts";
 import { cleanUrl, isLocal, labelOf, missing, optInHost, PROVIDERS, startHint, timeoutMs, urlOf } from "./providers.ts";
 
 /** Does the selected model get the pictures themselves? */
@@ -23,6 +24,13 @@ export interface CompleteOpts {
   pictures?: Picture[]; // the text calls them "picture 1", "picture 2", …
   signal?: AbortSignal;
   cloudMs?: number; // how long a cloud provider may take
+}
+
+/** What a model answered. `text` is the only thing that may get anywhere; the thinking is for the owner's eyes. */
+export interface Answer {
+  text: string;
+  thinking: string;
+  onlyThought: boolean;
 }
 
 export class ProviderError extends Error {
@@ -128,7 +136,13 @@ export async function scanLocal(typed: unknown = ""): Promise<LocalServer[]> {
   return found.filter((s) => s !== undefined);
 }
 
-export async function complete(cfg: Config, o: CompleteOpts): Promise<string> {
+function answer(raw: string, aside: string): Answer {
+  const { text, thinking } = splitThinking(raw);
+  const all = [aside, thinking].filter(Boolean).join("\n");
+  return { text, thinking: all, onlyThought: !text.trim() && !!all };
+}
+
+export async function complete(cfg: Config, o: CompleteOpts): Promise<Answer> {
   const p = PROVIDERS[o.provider];
   if (!o.model) throw new Error(`Pick a model for ${labelOf(cfg, o.provider)} first`);
   const pictures = (o.pictures ?? []).map((p) => ({ mime: p.mime, base64: p.data.toString("base64") }));
@@ -144,8 +158,9 @@ export async function complete(cfg: Config, o: CompleteOpts): Promise<string> {
       max_tokens: o.maxTokens,
       system: o.system,
       messages: [{ role: "user", content: content((p) => ({ type: "image", source: { type: "base64", media_type: p.mime, data: p.base64 } })) }],
-    })) as { content?: { type: string; text?: string }[] };
-    return (j.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+    })) as { content?: { type: string; text?: string; thinking?: string }[] };
+    const blocks = (type: string) => (j.content ?? []).filter((b) => b.type === type);
+    return answer(blocks("text").map((b) => b.text ?? "").join(""), blocks("thinking").map((b) => b.thinking ?? "").join("\n"));
   }
 
   const j = (await post("/chat/completions", {
@@ -155,9 +170,10 @@ export async function complete(cfg: Config, o: CompleteOpts): Promise<string> {
       { role: "system", content: o.system },
       { role: "user", content: content((p) => ({ type: "image_url", image_url: { url: `data:${p.mime};base64,${p.base64}` } })) },
     ],
-  })) as { choices?: { message?: { content?: string | { type: string; text?: string }[] | null } }[] };
-  const c = j.choices?.[0]?.message?.content;
-  if (typeof c === "string") return c;
-  if (Array.isArray(c)) return c.map((p) => p.text ?? "").join("");
-  return "";
+  })) as { choices?: { message?: { content?: string | { type: string; text?: string; thinking?: unknown }[] | null; reasoning_content?: unknown; reasoning?: unknown } }[] };
+  const m = j.choices?.[0]?.message;
+  const c = m?.content ?? "";
+  const parts = Array.isArray(c) ? c : [{ type: "text", text: c, thinking: null }];
+  const aside = [m?.reasoning_content || m?.reasoning, ...parts.map((p) => p.thinking)].filter(Boolean); // Mistral's comes in pieces
+  return answer(parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join(""), aside.map((t) => (typeof t === "string" ? t : JSON.stringify(t))).join("\n"));
 }

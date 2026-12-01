@@ -57,6 +57,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
             <FlaskConical size={16} /> Test it
           </Button>
         </motion.div>
+        <Switch checked={c.showThinking} onChange={(v) => set({ showThinking: v })} label="Show thinking in the log" hint="Only here, folded up. A model's thinking is always cut out of what it answers." />
         <LocalScan state={state} set={set} />
         {[c.provider, c.visionProvider, c.sttProvider].some((id) => state.providers[id].group !== "cloud") && (
           <Slider label="Wait for local models" value={c.localTimeoutSec} min={10} max={290} step={10} unit="s" onCommit={(v) => set({ localTimeoutSec: v })} hint="They can take a while to answer, above all the first time." />

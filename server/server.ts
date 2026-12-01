@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { complete, listModels, scanLocal } from "./ai.ts";
+import { listModels, scanLocal } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
 import type { Alert, AppState, LogEntry, MemoryScope } from "../shared/types.ts";
 import { applyPatch, cleanChannel, loadConfig, publicConfig, saveConfig, type Config } from "./config.ts";
@@ -389,14 +389,15 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/scan-local$/, async (req, res) => json(res, 200, await scanLocal((await readBody(req)).host))],
 
   ["POST", /^\/api\/test-ai$/, async (_q, res) => {
-    const out = await complete(cfg, {
+    const { text } = await engine.complete(cfg, {
       provider: cfg.provider,
       model: cfg.model,
-      maxTokens: 100,
+      maxTokens: Math.max(100, cfg.maxTokens),
       system: "You are a quick connectivity test.",
       user: "Say hi in under 10 words, in a funny way.",
     });
-    json(res, 200, { text: out });
+    if (!text.trim()) throw new Error("The model answered nothing. If it thinks, raise “Max reply tokens”");
+    json(res, 200, { text });
   }],
 ];
 

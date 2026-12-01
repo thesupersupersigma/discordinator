@@ -51,7 +51,7 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   cfg = { ...DEFAULTS, providerKeys: { anthropic: "k" }, sendMode: "auto", cooldownSec: 0, typingSim: false, watched, ...patch };
   logs = [];
   process.env.MOCK_DELAY_MS = "150";
-  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_BODY", "MOCK_SEND_FAIL", "MOCK_PATCH_FAIL", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL", "MOCK_NOTES"]) delete process.env[k];
+  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_BODY", "MOCK_SEND_FAIL", "MOCK_PATCH_FAIL", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL", "MOCK_NOTES", "MOCK_THINKING", "MOCK_NO_REASONING"]) delete process.env[k];
   runs = new RunLog((text) => assert.fail(text));
   engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs, (c) => { cfg = c; });
   engine.batchGapMs = () => 60;
