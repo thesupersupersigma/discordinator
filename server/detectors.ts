@@ -62,6 +62,8 @@ const CRISIS = [
   re("(?:passed out|unconscious|unresponsive|collapsed|wont wake up|isnt waking up|not waking up|drank bleach|been poisoned|poisoned me|got stabbed|been stabbed|got shot|been shot)"),
 ];
 
+export const inCrisis = (text: string) => crisisTopic(text) || /possible crisis/i.test(text); // the second is what the models are told to write
+
 /** Errs on the side of catching too much: a hit only means the owner approves the reply by hand. */
 export function crisisTopic(text: string) {
   const forms = [clean(text), clean(normalize(text))]; // as written, and with leetspeak and lookalikes undone

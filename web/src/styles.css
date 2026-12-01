@@ -355,3 +355,7 @@ select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .ring { display: none; }
   .orb { transform: none !important; } /* Motion sets it inline */
 }
+
+/* ---------- debug echo, memory, data ---------- */
+.warn-box { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #33270a; border: 1px solid var(--warn); overflow-wrap: anywhere; }
+.warn-box svg { flex: none; margin-top: 2px; color: var(--warn); }

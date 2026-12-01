@@ -15,7 +15,7 @@
     "build": "vite build",
     "dev": "concurrently -k -n api,web -c magenta,cyan \"node --watch-path=server --watch-path=shared server/server.ts --dev\" \"vite\"",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json",
-    "test": "node dev/test-queue.ts && node dev/test-experiment.ts && node dev/test-media.ts && node dev/test-split.ts && node dev/test-providers.ts",
+    "test": "node dev/test-queue.ts && node dev/test-experiment.ts && node dev/test-media.ts && node dev/test-split.ts && node dev/test-providers.ts && node dev/test-debug.ts",
     "mock": "vite build --logLevel warn && node --import ./dev/mock.ts server/server.ts --no-open"
   },
   "dependencies": {

@@ -55,6 +55,7 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   engine.batchGapMs = () => 60;
   engine.partGapMs = () => 60;
   engine.editDelayMs = () => 300;
+  engine.echo.gapMs = 60;
   engine.running = true;
   const before = await mock();
   try {
@@ -65,5 +66,6 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
     process.stdout.write(`  FAIL ${name}\n${(e as Error).stack}\n`);
   }
   engine.running = false;
+  engine.echo.clear();
   if (runs.active) runs.stop();
 }

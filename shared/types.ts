@@ -57,6 +57,7 @@ export interface Live {
   run: LiveRun | null;
   alerts: Alert[];
   people: Person[]; // recently active, newest first
+  echoRisk: boolean; // the debug echo would post where people of the active run can read it
   mediaUsage: Record<string, MediaUsage>; // YYYY-MM-DD → what was used, last 7 days
 }
 
@@ -107,6 +108,9 @@ export interface Config {
   allowEdits: boolean; // the model may edit a message it just sent
   ignoreBots: boolean;
   saveSecrets: boolean;
+  debugEcho: "off" | "channel" | "same"; // post the activity log into Discord: to debugChannel, or where each thing happened
+  debugChannel: WatchedChannel | null;
+  debugLevel: "error" | "warn" | "info" | "all"; // and everything more important
   slurFilter: boolean; // block the n-word (and dodges of it) in AI output
   blockedWords: string; // extra blocked words, one per line or comma-separated
   suspicionKeywords: string; // extra words that count as a hint, one per line or comma-separated

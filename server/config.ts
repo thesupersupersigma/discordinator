@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { Config, ProviderId, PublicConfig, SecretKey } from "../shared/types.ts";
+import type { Config, ProviderId, PublicConfig, SecretKey, WatchedChannel } from "../shared/types.ts";
 import { cleanUrl, isModelKey, isProvider, PROVIDERS, urlOf } from "./providers.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
@@ -39,6 +39,9 @@ export const DEFAULTS: Config = {
   allowEdits: true,
   ignoreBots: true,
   saveSecrets: false,
+  debugEcho: "off",
+  debugChannel: null,
+  debugLevel: "info",
   slurFilter: true,
   blockedWords: "",
   suspicionKeywords: "",
@@ -154,6 +157,13 @@ export function publicConfig(cfg: Config): PublicConfig {
 const secret = (v: string) => v.trim().replace(/^"|"$/g, "");
 const perProvider = (v: unknown) => Object.entries((v ?? {}) as Record<string, unknown>).filter(([id]) => isProvider(id));
 
+/** A channel as the browser sends it. */
+export function cleanChannel(v: unknown): WatchedChannel {
+  const w = v as Partial<WatchedChannel> | null;
+  if (!w?.id || !/^\d+$/.test(w.id) || (w.guildId && !/^\d+$/.test(w.guildId))) throw new Error("Bad channel");
+  return { id: String(w.id), name: String(w.name ?? "?"), guildId: w.guildId ? String(w.guildId) : null, guildName: String(w.guildName ?? "") };
+}
+
 /** Apply a partial update from the UI with light validation. Empty secret strings are ignored (= keep current). */
 export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config {
   const next = { ...cfg };
@@ -222,6 +232,15 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
       case "sendMode":
         if (v === "auto" || v === "draft") next.sendMode = v;
+        break;
+      case "debugEcho":
+        if (v === "off" || v === "channel" || v === "same") next.debugEcho = v;
+        break;
+      case "debugChannel":
+        next.debugChannel = v === null ? null : cleanChannel(v);
+        break;
+      case "debugLevel":
+        if (v === "error" || v === "warn" || v === "info" || v === "all") next.debugLevel = v;
         break;
       case "cooldownSec":
         next.cooldownSec = num(v, 0, 3600, cfg.cooldownSec);

@@ -65,6 +65,7 @@ const history: any[] = [
 ];
 G.__history = history; // tests start over by emptying it
 let nextId = 10;
+let seq = 2;
 const j = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 /** Like a slow server: the request can be given up on meanwhile. */
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -89,7 +90,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
       ]);
     if (p === "/guilds/900000000000000002/channels") return j([{ id: "710000000000000001", type: 0, name: "scripting", position: 0 }]);
     if (p === "/users/@me/channels") return j([{ id: "600000000000000001", type: 1, recipients: [USERS.bob], last_message_id: "5" }]);
-    const chan = Object.values(CHANNELS).find((id) => p.startsWith(`/channels/${id}/messages`));
+    const chan = [...Object.values(CHANNELS), "700000000000000003"].find((id) => p.startsWith(`/channels/${id}/messages`));
     if (chan && !["POST", "PATCH"].includes(init?.method)) return j(history.filter((m) => m.channel_id === chan).slice(0, 50));
     if (p.endsWith("/typing")) {
       typing.push(Date.now());
@@ -109,8 +110,9 @@ globalThis.fetch = (async (input: any, init?: any) => {
       if (process.env.MOCK_429) return j({ retry_after: 0.1 }, 429);
       const body = JSON.parse(init.body);
       sent.push({ ...body, channel_id: chan, id: String(nextId), at: Date.now() });
-      const msg = { id: String(nextId++), channel_id: chan, author: ME, content: body.content, type: 0 };
+      const msg = { id: String(nextId++), channel_id: chan, ...(chan === CHANNELS.dm ? {} : { guild_id: GUILD }), author: ME, content: body.content, nonce: body.nonce, type: 0, timestamp: new Date().toISOString() };
       history.unshift(msg);
+      G.__ws?.push({ op: 0, t: "MESSAGE_CREATE", s: ++seq, d: structuredClone(msg) }); // before the answer, the worst case
       return j(msg);
     }
     return j({ message: "unmocked " + p }, 404);
@@ -226,7 +228,6 @@ function mediaOf(q: URLSearchParams, id: string) {
   };
 }
 
-let seq = 2;
 createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   if (u.pathname === "/fire") {
@@ -244,7 +245,7 @@ createServer((req, res) => {
       content: (mention ? `<@${ME.id}> ` : "") + (u.searchParams.get("text") ?? "bro what's the best roblox game"),
       mentions: mention ? [ME] : [],
       type: reply ? 19 : 0,
-      ...(reply && myLast ? { referenced_message: myLast, message_reference: { message_id: myLast.id } } : {}),
+      ...(reply && myLast ? { mentions: [ME], referenced_message: myLast, message_reference: { message_id: myLast.id } } : {}),
       ...mediaOf(u.searchParams, id),
     };
     const late = u.searchParams.get("late") ? msg.embeds : null;

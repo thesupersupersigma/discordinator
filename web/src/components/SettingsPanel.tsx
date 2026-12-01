@@ -3,6 +3,7 @@ import { AtSign, Brain, Siren, ShieldCheck, FlaskConical, Hand, MessagesSquare, 
 import { useEffect, useState } from "react";
 import type { AppState, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { DebugCard } from "./DebugCard.tsx";
 import { MediaCard } from "./MediaCard.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { LocalScan, ProviderPicker, ProviderSetup, SavedKeys } from "./Providers.tsx";
@@ -109,6 +110,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           <textarea rows={2} aria-label="Extra suspicion keywords" value={keywords} placeholder="(none)" onChange={(e) => setKeywords(e.target.value)} onBlur={() => keywords !== c.suspicionKeywords && set({ suspicionKeywords: keywords })} />
         </Field>
       </Card>
+
+      <DebugCard state={state} set={set} />
 
       <Card title="Behaviour" icon={<SlidersHorizontal size={18} />} delay={0.15}>
         <Field label="Reply when…">

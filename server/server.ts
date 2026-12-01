@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { complete, listModels, scanLocal } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
 import type { Alert, AppState } from "../shared/types.ts";
-import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
+import { applyPatch, cleanChannel, loadConfig, publicConfig, saveConfig, type Config } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
 import { exportRun } from "./export.ts";
 import { findFfmpeg } from "./ffmpeg.ts";
@@ -234,9 +234,7 @@ const routes: [string, RegExp, Handler][] = [
 
   ["POST", /^\/api\/watch$/, async (req, res) => {
     const { channel, on } = await readBody(req);
-    const w = channel as WatchedChannel;
-    if (!w?.id || !/^\d+$/.test(w.id)) throw new Error("Bad channel");
-    const clean: WatchedChannel = { id: w.id, name: String(w.name ?? "?"), guildId: w.guildId ? String(w.guildId) : null, guildName: String(w.guildName ?? "") };
+    const clean = cleanChannel(channel);
     const rest = cfg.watched.filter((x) => x.id !== clean.id);
     setCfg({ ...cfg, watched: on ? [...rest, clean] : rest });
     if (on) {
