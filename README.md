@@ -39,8 +39,8 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 | **Reply when: Manual** | Never on its own; use the ⚡ button on a watched channel |
 | **Draft first** | AI writes a draft in the panel, you edit/send/toss it |
 | **Send it** | AI sends straight away |
-| **Cooldown** | Min seconds between AI messages per channel |
-| **Reply chance** | Dice roll per trigger, so it doesn't answer *everything* |
+| **Cooldown** | Min seconds between sent AI messages per channel. Pings wait for it, they don't get dropped |
+| **Reply chance** | Dice roll per trigger (pings too), so it doesn't answer *everything* |
 | **Context messages** | How many recent messages the model sees |
 | **Tag on AI messages** | Optional suffix like `🤖` on every AI message |
 | **Put tag on its own line** | Puts the tag on a new line, so line-start formatting like `-# sent by ai` (small grey text) works |
@@ -52,13 +52,19 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 
 The model can answer `SKIP` to stay quiet. It never replies to your own messages (no infinite loops) and `@everyone`/`@here`/role pings are always suppressed.
 
-System prompt placeholders: `{username}`, `{where}`, `{channel}`, `{server}`.
+### When several people want an answer
+Pings, replies to you and DMs queue up per channel while the AI is busy or cooling down (max 5 waiting, oldest dropped). Everyone waiting is answered in one generation, each with their own Discord reply, spaced by the cooldown. In **Anything** mode, ordinary messages aren't queued. ■ empties the queue; ⚡ skips the cooldown.
+
+### System prompts
+**Personality** has two tabs. **Default** is used by every model without its own prompt. **This model** shows what the selected model uses: *Customize for this model* copies the default in so you can change it, *Reset to default* removes it.
+
+Placeholders: `{username}`, `{where}`, `{channel}`, `{server}`.
 
 ### Providers
 - **Anthropic** — `https://api.anthropic.com/v1/messages`, key from console.anthropic.com. Default model `claude-haiku-5-5` (fast and cheap).
 - **Silk Compute** — OpenAI-compatible `https://api.silkcompute.com/chat/completions`, key from silkcompute.com. Default model `deepseek-v4.1-flash-1017-uncensored`.
 
-Hit **load list** next to Model to pull the provider's model list.
+**Model** is a searchable dropdown. It loads the provider's list once a key is saved (**refresh** re-fetches it); the last item lets you type a custom model ID.
 
 ---
 
@@ -71,6 +77,7 @@ npm start -- --no-open       # don't open the browser
 npm run serve                # run without rebuilding the panel
 npm run dev                  # hot-reload: API on :7171 + Vite on :5173
 npm run typecheck            # tsc on server + web
+npm test                     # offline tests for the reply queue and prompts (stop npm run mock first)
 npm run mock                 # offline: fake Discord + fake AI (token "good-token"), see dev/mock.ts
 ```
 
@@ -98,7 +105,8 @@ shared/
 web/
   src/         React panel (App, components/, styles.css)
 dev/
-  mock.ts      offline test harness (fake Discord REST/gateway, Anthropic, Silk)
+  mock.ts      offline test harness (fake Discord REST/gateway, Anthropic, Silk); uses a temp config
+  test-queue.ts  npm test
 brainstorm.md  design doc / decision log
 CLAUDE.md      rules for Claude Code sessions (task prompts go in prompts/, gitignored)
 ```

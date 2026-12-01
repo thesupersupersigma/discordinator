@@ -8,7 +8,7 @@
 > This doc is a living record. Nothing gets deleted — ideas move between
 > sections as decisions get made. Add a date when you move something.
 
-Last updated: 2026-11-30 (evening)
+Last updated: 2026-11-30 (night)
 
 ---
 
@@ -158,6 +158,40 @@ per task.**
   Super: the buttons are good; the drifting gradient-blob background looks
   obviously AI-made. Brand gradient is up for reconsideration too.
 
+### 1.11 Task 01 built: how A–D work — 2026-11-30
+- **A. Reply queue** (`server/bot.ts`). Pings, replies-to-you and DMs queue per
+  channel (cap 5, oldest dropped with a log line). One worker per channel:
+  it waits out the cooldown, then answers everyone waiting in one generation.
+  - The model returns `<reply to="messageId">…</reply>` blocks. Unparseable →
+    one combined message replying to the newest trigger. The filter checks
+    each answer separately, so one bad answer doesn't cost the others theirs.
+  - Cooldown is the minimum gap between *sent* messages, literally: three
+    answers from one generation are also spaced by it. Creating a draft
+    counts as a send. SKIP doesn't start a cooldown (supersedes the timer
+    starting at generation, 1.5).
+  - "Max reply tokens" is per reply, so a combined generation gets N× (≤ 8000).
+  - Reply chance still rolls for every trigger, direct ones included.
+  - ■ clears the queue and drops finished-but-unsent replies. ⚡ during a
+    cooldown wait answers whoever is waiting right away.
+  - Tests: `npm test` (`dev/test-queue.ts`, offline).
+- **B. Model dropdown** (`ModelPicker.tsx`). Loads by itself when a key is
+  saved or the provider changes; the server caches the list per provider + key.
+  Supersedes the free-text field in 1.3.
+- **C. Prompt per model.** `systemPrompts["provider:model"]`, falling back to
+  `systemPrompt` (the default). Old configs need no migration step: a missing
+  map just means every model uses the default. Reset asks first, since it
+  deletes the prompt text.
+- **D. Look.** UI/UX Pro's pick: Minimalism & Swiss + its dev-tool palette
+  ("code dark + run green"). Flat opaque slate in three depths, no gradients,
+  glass, glow, blobs or grain; green only for live / on / go. Its Google
+  Fonts pairing was skipped (the panel shouldn't call out to the internet).
+  Supersedes the look in 1.7.
+  - Text is WCAG AA everywhere (lowest measured 4.62:1). Reduced motion stops
+    looping motion only, so switches and lists still animate.
+  - Also fixed: below 1100 px the live column overlapped the settings.
+- **Mock safety.** `npm run mock` used to read and write the real
+  `config.json`. It now uses a temp file (`DMCP_CONFIG`).
+
 ---
 
 ## 2. Under Consideration
@@ -291,6 +325,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-11-30 (night)**: Task 01 built (1.11): reply queue, model dropdown,
+  per-model prompts, new flat look, `npm test`, mock no longer touches the
+  real config. Tested against the mock only, not real Discord or a real model.
 
 - **2026-11-30 (evening)**: Moved to Claude Code task workflow (1.9),
   `CLAUDE.md` + `dev/mock.ts` added. Task 01 written (1.10: reply queue,

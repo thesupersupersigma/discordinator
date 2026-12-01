@@ -23,6 +23,7 @@ Read `brainstorm.md` first: it's the design doc and decision log. Task prompts l
   inject messages with `curl "localhost:7999/fire?from=bob&text=hi&mention=1"` (`reply=1` = reply to
   the owner's last message; users: bob, alice, carl), read what was sent at `localhost:7999/`.
   `MOCK_DELAY_MS=3000` slows the model; `MOCK_BAD=1|2` makes it output a slur.
+- `npm test` offline reply-queue/prompt tests (`dev/test-queue.ts`); stop `npm run mock` first, they share :7999.
 - `npm run typecheck` must pass before you commit.
 
 ## Rules
