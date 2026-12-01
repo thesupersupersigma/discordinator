@@ -49,6 +49,7 @@ const isSkip = (s: string) => !s.trim() || /^SKIP\.?$/i.test(s.trim());
 
 export class Engine {
   drafts = new Map<string, Draft>();
+  batchGapMs = () => 1500 + Math.random() * 2500; // tests shorten it
   private on = false;
   private lastSend = new Map<string, number>(); // a new draft counts as a send
   private busy = new Set<string>(); // channels being handled: generating, sending or waiting out the cooldown
@@ -112,7 +113,7 @@ export class Engine {
       return;
     }
 
-    if (Math.random() * 100 >= cfg.replyChance) {
+    if (!mentioned && !isDM && Math.random() * 100 >= cfg.replyChance) {
       this.log("info", `rolled the dice (${cfg.replyChance}% chance) — staying quiet`);
       return;
     }
@@ -275,7 +276,7 @@ export class Engine {
           this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${text}`);
           continue;
         }
-        if (i > 0) await this.cooldown(w.id);
+        if (i > 0 && !cfg.typingSim) await sleep(this.batchGapMs()); // fake typing is already a gap
         if (triggers && !this.mayAutoReply(w)) {
           this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
           return;

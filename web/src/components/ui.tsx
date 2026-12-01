@@ -125,6 +125,7 @@ export function Slider({
   max,
   step = 1,
   unit = "",
+  hint,
   onCommit,
 }: {
   label: ReactNode;
@@ -133,6 +134,7 @@ export function Slider({
   max: number;
   step?: number;
   unit?: string;
+  hint?: ReactNode;
   onCommit: (v: number) => void;
 }) {
   const [v, setV] = useState(value);
@@ -162,6 +164,7 @@ export function Slider({
           timer.current = setTimeout(() => onCommit(n), 350);
         }}
       />
+      {hint && <div className="hint">{hint}</div>}
     </div>
   );
 }

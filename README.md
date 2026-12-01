@@ -40,7 +40,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 | **Draft first** | AI writes a draft in the panel, you edit/send/toss it |
 | **Send it** | AI sends straight away |
 | **Cooldown** | Min seconds between sent AI messages per channel. Pings wait for it, they don't get dropped |
-| **Reply chance** | Dice roll per trigger (pings too), so it doesn't answer *everything* |
+| **Reply chance** | Dice roll for ordinary messages in **Anything** mode. Pings, replies to you and DMs are always answered |
 | **Context messages** | How many recent messages the model sees |
 | **Tag on AI messages** | Optional suffix like `🤖` on every AI message |
 | **Put tag on its own line** | Puts the tag on a new line, so line-start formatting like `-# sent by ai` (small grey text) works |
@@ -53,7 +53,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 The model can answer `SKIP` to stay quiet. It never replies to your own messages (no infinite loops) and `@everyone`/`@here`/role pings are always suppressed.
 
 ### When several people want an answer
-Pings, replies to you and DMs queue up per channel while the AI is busy or cooling down (max 5 waiting, oldest dropped). Everyone waiting is answered in one generation, each with their own Discord reply, spaced by the cooldown. In **Anything** mode, ordinary messages aren't queued. ■ empties the queue; ⚡ skips the cooldown.
+Pings, replies to you and DMs queue up per channel while the AI is busy or cooling down (max 5 waiting, oldest dropped). Everyone waiting is answered in one generation, each with their own Discord reply, sent back to back with a short typing-sized gap. The cooldown is the gap between generations. In **Anything** mode, ordinary messages aren't queued. ■ empties the queue; ⚡ skips the cooldown.
 
 ### System prompts
 **Personality** has two tabs. **Default** is used by every model without its own prompt. **This model** shows what the selected model uses: *Customize for this model* copies the default in so you can change it, *Reset to default* removes it.

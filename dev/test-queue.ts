@@ -40,6 +40,7 @@ async function test(name: string, patch: Partial<Config>, fn: (t: { sent: () => 
   delete process.env.MOCK_BAD;
   delete process.env.MOCK_BAD_FORMAT;
   engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); });
+  engine.batchGapMs = () => 60;
   engine.running = true;
   const before = await mock();
   try {
@@ -65,14 +66,31 @@ await test("everyone who pings during a generation gets their own reply, in one 
   assert.ok(logged("queued (2 waiting)") && logged("answering Alice + Carl together"));
 });
 
-await test("cooldown is the gap between sends, and delays triggers instead of dropping them", { cooldownSec: 0.5 }, async (t) => {
+await test("cooldown is the gap between generations; a batch goes out back to back", { cooldownSec: 0.5 }, async (t) => {
   const a = await fire("bob", "one");
   const b = await fire("alice", "two");
   const c = await fire("carl", "three");
   await until("3 sends", () => outs().length === 3);
   assert.deepEqual((await t.sent()).map(ref), [a, b, c]);
   const at = outs().map((l) => l.t);
-  assert.ok(at[1] - at[0] >= 490 && at[2] - at[1] >= 490, `gaps: ${at[1] - at[0]}, ${at[2] - at[1]}`);
+  assert.ok(at[1] - at[0] >= 490, `gap between generations: ${at[1] - at[0]}`);
+  assert.ok(at[2] - at[1] >= 50 && at[2] - at[1] < 400, `gap inside the batch: ${at[2] - at[1]}`);
+});
+
+await test("direct triggers ignore reply chance, in both modes; other messages roll it", { replyChance: 0, trigger: "all" }, async (t) => {
+  await fire("bob", "chatter", "");
+  const a = await fire("bob", "pinged");
+  await until("1 send", () => outs().length === 1);
+  cfg.trigger = "mention";
+  const b = await fire("alice", "replied", "reply=1");
+  await until("2 sends", () => outs().length === 2);
+  assert.deepEqual((await t.sent()).map(ref), [a, b]);
+  assert.ok(logged("rolled the dice (0% chance)"));
+});
+
+await test("the default batch gap looks human", {}, async () => {
+  const gaps = Array.from({ length: 200 }, () => new Engine(() => cfg, () => client, () => {}).batchGapMs());
+  assert.ok(gaps.every((g) => g >= 1500 && g <= 4000));
 });
 
 await test("queue is capped at 5 and drops the oldest", {}, async (t) => {

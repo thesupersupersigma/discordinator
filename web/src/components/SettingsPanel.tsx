@@ -121,7 +121,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           />
         </Field>
         <Slider label="Cooldown per channel" value={c.cooldownSec} min={0} max={300} unit="s" onCommit={(v) => set({ cooldownSec: v })} />
-        <Slider label="Reply chance" value={c.replyChance} min={0} max={100} unit="%" onCommit={(v) => set({ replyChance: v })} />
+        <Slider label="Reply chance" value={c.replyChance} min={0} max={100} unit="%" onCommit={(v) => set({ replyChance: v })} hint="Only for ordinary messages in “Anything” mode. Pings, replies to you and DMs are always answered." />
         <Slider label="Context messages" value={c.contextMessages} min={5} max={100} onCommit={(v) => set({ contextMessages: v })} />
         <Slider label="Max reply tokens" value={c.maxTokens} min={50} max={1500} step={10} onCommit={(v) => set({ maxTokens: v })} />
         <div className="toggles">
