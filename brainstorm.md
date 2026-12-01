@@ -8,7 +8,7 @@
 > This doc is a living record. Nothing gets deleted — ideas move between
 > sections as decisions get made. Add a date when you move something.
 
-Last updated: 2026-11-30
+Last updated: 2026-11-30 (evening)
 
 ---
 
@@ -129,6 +129,35 @@ context size, max tokens, fake typing, send-as-reply, ignore bots.**
 always saved; secrets only with "Remember". Env vars `DISCORD_TOKEN`,
 `ANTHROPIC_API_KEY`, `SILK_API_KEY` override and are never written.
 
+### 1.9 Work happens in Claude Code sessions (like rustyAC) — 2026-11-30
+**Decision: from here on, changes are built by Claude Code, one numbered task
+prompt at a time (`prompts/NN_name.md`, gitignored), usually a new session
+per task.**
+- Each handoff states effort level, subagents yes/no (and limit), and new vs
+  same session.
+- Claude Code **may commit**: short one-line conventional messages, never a
+  Claude session link, **no git tags**, no push, no history rewrites.
+- Project rules live in `CLAUDE.md` (committed) so every session gets them.
+- `dev/mock.ts` + `npm run mock` = offline harness (fake Discord REST and
+  gateway, fake Anthropic and Silk) so sessions can test without a real
+  account or key. `/fire?from=bob&mention=1` injects messages.
+
+### 1.10 Task 01 scope — 2026-11-30
+**Decision (Super's list): `prompts/01_ui_models_queue.md`.**
+- **A. Reply queue (bug).** Two people triggering it close together → only
+  the first got a reply. Reproduced in the mock: the cooldown timer starts
+  when generation *starts*, so anyone pinging during generation is skipped,
+  and the "busy" guard drops triggers. Fix: queue direct triggers per channel
+  (capped), cooldown measured from the last *send*, and answer everyone who's
+  waiting in one generation with one Discord reply per person.
+- **B. Model picker becomes a searchable dropdown** fed by the provider's
+  `/models` list (custom-ID escape hatch kept at the bottom).
+- **C. System prompt per model** (`provider:model` → prompt), falling back
+  to a default prompt. Super writes and tunes the prompt text himself.
+- **D. New background/surface look** via the UI UX Pro skill in Claude Code.
+  Super: the buttons are good; the drifting gradient-blob background looks
+  obviously AI-made. Brand gradient is up for reconsideration too.
+
 ---
 
 ## 2. Under Consideration
@@ -148,6 +177,76 @@ always saved; secrets only with "Remember". Env vars `DISCORD_TOKEN`,
   computing overwrites from roles); right now they show, and fail on use.
 - **Threads & forum posts** — currently only text, voice-text, announcement,
   DMs and group DMs.
+
+### 2.1 Social experiment: "dead internet" test — 2026-11-30
+Super wants to put an AI-run alt account into a different server and measure
+how long until people notice it's not a person, and what affects that.
+Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
+
+**Guardrails (★ recommended before running it):**
+- ★ Get the server owner/mods in on it (members don't know, mods do) and
+  post a debrief at the end revealing the experiment. Without that, it's
+  deceiving people who never agreed to be studied, and it's the difference
+  between "funny experiment" and getting the alt (and maybe main) reported.
+- ★ Public channels only: no DMs with members, no relationships/romance, no
+  "friend" roleplay with individuals.
+- ★ Avoid servers that are mostly minors; if someone says they're under 18,
+  stop engaging them.
+- ★ Auto-pause on crisis topics (self-harm, abuse, medical emergencies) and
+  alert Super instead of letting the model answer.
+- ★ Filter always on in experiment mode; rate limits on.
+- What it does when someone *sincerely* asks "are you a bot?" — see 4.6.
+- Anonymize everything exported (hash user IDs, no usernames in results).
+
+**Measurement (★ build before realism, otherwise there's no data):**
+- ★ Experiment log (SQLite): every message in/out, trigger, latency, model,
+  prompt version, persona version, which realism features were active.
+- ★ Suspicion tracker: detect "bot", "ai", "chatgpt", "are you real", "who
+  wrote this", "ignore previous instructions", "/clear" etc. aimed at the
+  account. Timestamps for first suspicion → first accusation → confirmed.
+- ★ Engagement metrics: replies to its messages, conversations it was in,
+  people who talked to it repeatedly, messages per day.
+- Dashboard card: time-to-first-suspicion, suspicion events over time,
+  engagement graph.
+- Conditions / A-B runs: switch persona, model or realism level per week and
+  compare time-to-detection. Prompt + config versioning so every message is
+  tied to the exact setup that produced it.
+- Export results (anonymized CSV/JSON) for a write-up.
+
+**Realism (what makes people notice or not):**
+- Timing model: read delay, typing speed (WPM) proportional to length,
+  random "didn't see it" misses, slower replies late at night.
+- Activity schedule: online hours, sleeps at night, school hours, weekends;
+  presence status that matches.
+- Message style: split replies into several short messages, occasional
+  typos (sometimes with a `*fix` follow-up), lowercase, no perfect grammar,
+  learn the server's slang/emoji from history.
+- Persona sheet: age range, timezone, hobbies, opinions, backstory, kept
+  consistent across days (★ needed — inconsistency is the #1 giveaway).
+- Memory: per-person notes ("Bob plays Valorant", inside jokes) so it
+  remembers across days.
+- Lurker mode: low chance of chiming into conversations it wasn't pinged in;
+  sometimes starts topics; reacts with emoji instead of replying.
+- Sees images/GIFs (vision models) and transcribes voice messages, so it can
+  react to memes and VCs-in-text like a person would.
+- Edits its own messages occasionally like humans do.
+
+### 2.2 General upgrades (not experiment-specific)
+- **Multiple accounts at once** (main + experiment alt), each with its own
+  profile: token, watched channels, persona, model, prompt.
+- **Profiles per server/channel**: different persona + model + prompt per
+  place (unhinged in #memes, normal in DMs).
+- **Local models via LM Studio** (OpenAI-compatible local server): free,
+  private, no API bill. Same code path as Silk.
+- **OpenRouter** as a third provider (one key, every model).
+- **Cost tracker**: tokens + $ per provider per day.
+- **Prompt playground**: run the prompt against a saved chat snapshot and see
+  what it would say, without sending anything.
+- **Persistent logs** to a file (rolling), searchable in the panel.
+- **Packaging**: single .exe via Node SEA, or a tray app, so it runs without
+  `npm install`.
+- Style cloning (from earlier) and per-channel personas (from earlier) fold
+  into Persona/Profiles above.
 
 ---
 
@@ -180,9 +279,24 @@ always saved; secrets only with "Remember". Env vars `DISCORD_TOKEN`,
 - **4.5 License / sharing.** Keep private, or publish on GitHub (and under
   which license)? Self-bot repos are common, but it's still a ToS-breaking tool.
 
+- **4.6 "Are you a bot?" policy** (experiment) — when someone sincerely asks:
+  deny, deflect, or admit/pause? ★ Claude's recommendation: deflect once,
+  and if asked again sincerely, pause and alert Super (counts as
+  "detected"). Flatly lying to someone who genuinely wants to know is where
+  it stops being a prank.
+- **4.7 Experiment setup** — which server, and are the owner/mods in on it?
+- **4.8 What comes after Task 01** — measurement (2.1) first, or realism
+  first?
+
 ---
 
 ## 5. Change Log
+
+- **2026-11-30 (evening)**: Moved to Claude Code task workflow (1.9),
+  `CLAUDE.md` + `dev/mock.ts` added. Task 01 written (1.10: reply queue,
+  model dropdown, per-model prompts, new background). Big idea list for the
+  dead-internet experiment and general upgrades (2.1, 2.2); open questions
+  4.6–4.8. Also today: AI tag can go on its own line (for `-#` subtext).
 
 - **2026-11-30**: Added the output filter (1.6a). Better logging: incoming
   messages marked "← pinged you" / "← replied to you", a warning when you're

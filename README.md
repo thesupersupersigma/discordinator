@@ -71,6 +71,7 @@ npm start -- --no-open       # don't open the browser
 npm run serve                # run without rebuilding the panel
 npm run dev                  # hot-reload: API on :7171 + Vite on :5173
 npm run typecheck            # tsc on server + web
+npm run mock                 # offline: fake Discord + fake AI (token "good-token"), see dev/mock.ts
 ```
 
 Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `ANTHROPIC_API_KEY`, `SILK_API_KEY`, `PORT`.
@@ -96,7 +97,10 @@ shared/
   types.ts     types shared by server + panel
 web/
   src/         React panel (App, components/, styles.css)
+dev/
+  mock.ts      offline test harness (fake Discord REST/gateway, Anthropic, Silk)
 brainstorm.md  design doc / decision log
+CLAUDE.md      rules for Claude Code sessions (task prompts go in prompts/, gitignored)
 ```
 
 License: not chosen yet (see brainstorm.md). © thesupersupersigma

@@ -14,7 +14,8 @@
     "serve": "node server/server.ts",
     "build": "vite build",
     "dev": "concurrently -k -n api,web -c magenta,cyan \"node --watch-path=server --watch-path=shared server/server.ts --dev\" \"vite\"",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json",
+    "mock": "vite build --logLevel warn && node --import ./dev/mock.ts server/server.ts --no-open"
   },
   "dependencies": {
     "lucide-react": "^1.84.0",
