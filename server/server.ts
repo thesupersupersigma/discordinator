@@ -14,6 +14,7 @@ import { findFfmpeg } from "./ffmpeg.ts";
 import { notify } from "./notify.ts";
 import { isProvider, missing, providerList, urlOf } from "./providers.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
+import { deleteAll } from "./wipe.ts";
 
 // ---------- CLI ----------
 const args = process.argv.slice(2);
@@ -312,6 +313,33 @@ const routes: [string, RegExp, Handler][] = [
     else if (what === "forget") engine.memory.forget(k, id, who);
     else engine.memory.edit(k, id, who, String(key), text === null ? null : String(text));
     json(res, 200, engine.memory.list());
+  }],
+
+  ["POST", /^\/api\/memory\/(servers|dms)\/(\d+)\/delete$/, (_q, res, [kind, id]) => json(res, 200, engine.memory.eraseScope(kind as MemoryScope["kind"], id))],
+
+  ["POST", /^\/api\/runs\/([\w-]+)\/delete$/, (_q, res, [id]) => json(res, 200, runs.remove(id))],
+
+  ["POST", /^\/api\/media-cache\/delete$/, (_q, res) => {
+    const gone = engine.media.wipe();
+    broadcast("state", state());
+    json(res, 200, gone);
+  }],
+
+  ["POST", /^\/api\/data\/delete$/, async (req, res) => {
+    const { confirm, secrets, settings } = await readBody(req);
+    if (confirm !== "delete") throw new Error("Type delete to confirm");
+    const { wiped, cfg: next } = await deleteAll(engine, () => cfg, { secrets: secrets === true, settings: settings === true });
+    if (secrets === true) {
+      dc?.disconnect();
+      dc = null;
+      modelCache.clear(); // its entries hold the key they were loaded with
+    }
+    setCfg(next);
+    logRing.length = 0;
+    broadcast("backlog", logRing);
+    engine.log("info", "all data deleted");
+    broadcast("state", state());
+    json(res, 200, wiped);
   }],
 
   ["POST", /^\/api\/dont-remember$/, async (req, res) => {

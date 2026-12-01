@@ -373,5 +373,8 @@ select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .mem[open] > summary { margin-bottom: 12px; }
 .hours { display: flex; align-items: flex-end; gap: 2px; height: 48px; }
 .hours span { flex: 1; border-radius: 2px 2px 0 0; background: var(--info); }
+.confirm { margin: auto; width: min(520px, calc(100% - 32px)); padding: 22px; border-radius: var(--radius); background: var(--surface); color: var(--text); border: 2px solid var(--err); }
+.confirm::backdrop { background: rgba(0, 0, 0, 0.6); }
+.confirm h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .warn-box { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #33270a; border: 1px solid var(--warn); overflow-wrap: anywhere; }
 .warn-box svg { flex: none; margin-top: 2px; color: var(--warn); }

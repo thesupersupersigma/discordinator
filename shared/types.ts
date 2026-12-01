@@ -206,6 +206,14 @@ export interface Deleted {
   bytes: number;
 }
 
+/** What "Delete all data" got rid of. */
+export interface Wiped extends Deleted {
+  runs: number;
+  servers: number; // and DMs
+  people: number;
+  drafts: number;
+}
+
 /** One message of a reply. */
 export interface Part {
   text: string;

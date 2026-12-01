@@ -2,11 +2,11 @@
 // Results (text only, never the media itself) are cached under data/media-cache/, so each item is processed once.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Config, MediaUsage } from "../shared/types.ts";
+import type { Config, Deleted, MediaUsage } from "../shared/types.ts";
 import { ask, complete, ProviderError, seesPictures, type Picture } from "./ai.ts";
-import { DATA } from "./data.ts";
+import { DATA, erase } from "./data.ts";
 import { minorSignal } from "./detectors.ts";
 import type { DMessage } from "./discord.ts";
 import { fileType, frames, probe, wav, type FileType } from "./ffmpeg.ts";
@@ -120,6 +120,7 @@ export async function download(urls: string[], maxBytes: number): Promise<Buffer
 
 /** ffmpeg needs a file it can seek in; it's gone again when `use` is done. */
 async function withFile<T>(data: Buffer, type: FileType, use: (file: string) => Promise<T>): Promise<T> {
+  await mkdir(TMP, { recursive: true });
   const dir = await mkdtemp(join(TMP, "x-"));
   try {
     const file = join(dir, `${randomUUID()}.${type.ext}`);
@@ -148,6 +149,7 @@ export class Media {
   private known = new Map<string, string>(); // key → text
   private failed = new Map<string, number>(); // key → don't try again before
   private busy = new Map<string, Promise<void>>();
+  private wipes = 0; // what was started before one doesn't write anything after it
 
   constructor(getCfg: () => Config) {
     this.getCfg = getCfg;
@@ -158,6 +160,15 @@ export class Media {
     } catch {
       /* nothing there yet */
     }
+  }
+
+  /** Deletes every transcript and caption. */
+  wipe(): Deleted {
+    this.wipes++;
+    this.known.clear();
+    this.failed.clear();
+    this.usage = {};
+    return erase("media-cache");
   }
 
   private on(kind: MediaKind) {
@@ -189,6 +200,7 @@ export class Media {
 
   private write(file: string, data: unknown) {
     try {
+      mkdirSync(DIR, { recursive: true });
       writeFileSync(join(DIR, file), JSON.stringify(data));
     } catch {
       /* a full disk must not stop the bot */
@@ -214,10 +226,14 @@ export class Media {
   understand(item: MediaItem, done: (r: Result) => void): Promise<void> {
     const running = this.busy.get(item.key);
     if (running) return running;
+    const { wipes } = this;
     const started = Date.now();
     const r: Result = { text: null, error: null, sec: item.sec, bytes: 0, ms: 0, provider: "" };
     const job = this.process(item, r)
-      .then(({ text, keep }) => this.remember(item, (r.text = text), keep))
+      .then(({ text, keep }) => {
+        if (wipes !== this.wipes) throw new Error("its cache was deleted");
+        this.remember(item, (r.text = text), keep);
+      })
       .catch((e: Error) => {
         r.error = e.message;
         this.fail(item, e);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LocalServer, LogEntry, MemoryScope, Part, Person, ProviderId, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
+import type { Alert, AppState, ChannelInfo, Deleted, Draft, GuildInfo, Live, LocalServer, LogEntry, MemoryScope, Part, Person, ProviderId, RunInfo, RunSummary, WatchedChannel, Wiped } from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
@@ -39,6 +39,10 @@ export const api = {
   editMemory: (s: MemoryScope, person: string | null, key: string, text: string | null) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/edit`, { person, key, text }),
   forget: (s: MemoryScope, person: string | null) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/forget`, { person }),
   dontRemember: (u: Person, on: boolean) => call<AppState>("/api/dont-remember", { ...u, on }),
+  deleteAll: (confirm: string, secrets: boolean, settings: boolean) => call<Wiped>("/api/data/delete", { confirm, secrets, settings }),
+  deleteScope: (s: MemoryScope) => call<Deleted>(`/api/memory/${s.kind}/${s.id}/delete`, {}),
+  deleteRun: (id: string) => call<Deleted>(`/api/runs/${id}/delete`, {}),
+  deleteMediaCache: () => call<Deleted>("/api/media-cache/delete", {}),
   scanLocal: () => call<LocalServer[]>("/api/scan-local", {}),
   testAi: () => call<{ text: string }>("/api/test-ai", {}),
 };
@@ -78,6 +82,8 @@ export function avatarUrl(u: { id: string; avatar?: string | null }) {
   if (u.avatar) return `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64`;
   return `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`;
 }
+
+export const size = ({ files, bytes }: Deleted) => `${files} file${files === 1 ? "" : "s"}, ${bytes < 1e6 ? `${(bytes / 1000).toFixed(1)} kB` : `${(bytes / 1e6).toFixed(1)} MB`}`;
 
 export const initials = (name: string) =>
   name

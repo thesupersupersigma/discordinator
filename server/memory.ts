@@ -214,7 +214,7 @@ export class Memory {
     const offList = () => namesRe([...this.getCfg().killedUsers, ...this.getCfg().dontRemember].map((u) => u.name).concat(everyone.filter((m) => !this.mayRemember(m.author.id)).flatMap((m) => allNames(m.author, m.member))));
     const banned = offList();
     const say = (m: DMessage) => {
-      let t = this.text(m);
+      let t = this.text(m).replace(/([(?:voice message|audio[^:]*|video)) d+:dd/g, "$1"); // a length is not a time of day
       for (const u of m.mentions ?? []) t = t.replaceAll(`@${displayName(u)}`, displayName(u));
       if (offLimits(t)) return ""; // what may not be written down isn't even read
       return plain(banned ? t.replace(new RegExp(banned.source, "giu"), "someone") : t, 300);

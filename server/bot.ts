@@ -126,6 +126,7 @@ export class Engine {
   };
   private on = false;
   private stops = 0; // how often ■ was pressed
+  private wipes = 0; // what was started before all data was deleted leaves nothing behind after
   private turns = new Map<string, Promise<void>>(); // per channel: the burst being sent, so the next one waits for it
   private lastSend = new Map<string, number>(); // a new draft counts as a send
   private busy = new Set<string>(); // channels being handled: generating, sending or waiting out the cooldown
@@ -266,6 +267,26 @@ export class Engine {
     this.log("info", "run over: deleted the notes on everyone");
   }
 
+  /** Stops whatever is going on, also a run, and waits for it to be over. */
+  async shutDown() {
+    this.running = false;
+    if (this.runs.active) this.stopRun();
+    this.halt();
+    this.memory.cancel();
+    this.wipes++;
+    for (let i = 0; i < 100 && (this.inflight.size || this.busy.size); i++) await sleep(50);
+  }
+
+  /** Empties everything that's only in memory. */
+  forgetAll() {
+    this.wipes++;
+    this.echo.clear();
+    this.media.wipe();
+    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.lastAuthor, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
+    this.emit("drafts", []);
+    this.pushLive();
+  }
+
   private stopChannel(channelId: string, why: StopReason) {
     const cfg = this.getCfg();
     this.setCfg({ ...cfg, stoppedChannels: { ...cfg.stoppedChannels, [channelId]: why } });
@@ -358,7 +379,9 @@ export class Engine {
   /** Makes sense of one item, logs what came of it. `answered` = it's in what the AI is about to answer, so the detectors get to see it too. */
   private understand(w: WatchedChannel, m: DMessage, item: MediaItem, answered: boolean) {
     const who = displayName(m.author);
+    const { wipes } = this;
     return this.media.understand(item, (r) => {
+      if (wipes !== this.wipes) return;
       const spoken = item.kind === "voice" || item.kind === "audio";
       if (r.error) this.log("warn", `couldn't make out the ${item.kind} from ${who}: ${r.error}`);
       else this.log("ai", `${spoken ? `🎤 transcribed ${clock(r.sec ?? 0)} ${item.kind}` : `🖼 captioned ${item.kind}`} from ${who}: ${r.text}`);
@@ -851,8 +874,9 @@ export class Engine {
       }
 
       let sends = 0;
-      const stops = this.stops;
+      const { stops, wipes } = this;
       for (const [i, { to, from, parts }] of answers.entries()) {
+        if (wipes !== this.wipes) return;
         const killed = () => from.some((m) => this.userKilled(m.author.id));
         if (killed()) {
           this.log("info", "dropped a reply to someone on your kill list");
@@ -991,7 +1015,7 @@ export class Engine {
     const parts = edited === undefined ? d.parts : checkParts(edited);
     const left = [...parts];
     const job = { channelId: d.channelId, ctrl: new AbortController() };
-    const stops = this.stops;
+    const { stops, wipes } = this;
     const origin = this.origins.get(id);
     this.drafts.delete(id);
     this.origins.delete(id);
@@ -1000,7 +1024,7 @@ export class Engine {
     try {
       await this.here.run(w.id, () => this.deliver(w, left, d.replyTo, origin, () => !job.ctrl.signal.aborted && this.stops === stops && !killed()));
     } catch (e) {
-      if (origin && this.cutBursts.delete(origin.burst)) return; // its owner deleted it halfway
+      if (wipes !== this.wipes || (origin && this.cutBursts.delete(origin.burst))) return; // all data was deleted, or this message was
       // never lose what the owner wrote; a new id if some of it is out, so an editor still showing all of it can't send that twice
       const back = left.length === parts.length ? { ...d, parts } : { ...d, id: crypto.randomUUID(), parts: left, replyTo: null, replyToText: null };
       if (left.length) this.drafts.set(back.id, back);

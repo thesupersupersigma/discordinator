@@ -3,6 +3,7 @@ import { AtSign, Brain, Siren, ShieldCheck, FlaskConical, Hand, MessagesSquare, 
 import { useEffect, useState } from "react";
 import type { AppState, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { DataCard } from "./DataCard.tsx";
 import { DebugCard } from "./DebugCard.tsx";
 import { MemoryCard } from "./MemoryCard.tsx";
 import { MediaCard } from "./MediaCard.tsx";
@@ -163,6 +164,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           <Switch checked={c.saveSecrets} onChange={(v) => set({ saveSecrets: v })} label="Remember token & keys" hint="Saved to config.json on this PC." />
         </div>
       </Card>
+
+      <DataCard />
     </div>
   );
 }

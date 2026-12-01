@@ -156,6 +156,12 @@ export function saveConfig(cfg: Config): void {
   writeFileSync(FILE, JSON.stringify(out, null, 2));
 }
 
+/** Out of memory, and off the disk once this is saved. Keys in environment variables come back with the next start. */
+export function forgetSecrets(cfg: Config): Config {
+  env = { keys: {} };
+  return { ...cfg, discordToken: "", providerKeys: {} };
+}
+
 /** Config safe to hand to the browser: secrets replaced with "is it set" booleans. */
 export function publicConfig(cfg: Config): PublicConfig {
   const { discordToken, providerKeys, ...rest } = cfg;

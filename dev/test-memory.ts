@@ -1,16 +1,19 @@
 // Server profiles, notes on people, deleting data. Offline, part of npm test. Everything is in a temp folder.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cfg, DM, engine, fire, GENERAL, logged, MEMES, mock, outs, runs, say, sleep, test, until } from "./harness.ts";
-const { applyPatch } = await import("../server/config.ts");
+import { cfg, DEFAULTS, DM, engine, fire, GENERAL, logged, MEMES, mock, outs, runs, say, sleep, test, until } from "./harness.ts";
+const { applyPatch, saveConfig } = await import("../server/config.ts");
 const { DATA, erase } = await import("../server/data.ts");
 const { exportRun } = await import("../server/export.ts");
 const { minorSignal } = await import("../server/detectors.ts");
 const { offLimits } = await import("../server/private.ts");
+const { deleteAll } = await import("../server/wipe.ts");
 const { readEvents, readRun, runDir } = await import("../server/runs.ts");
 
+const CONFIG = process.env.DMCP_CONFIG!;
+assert.ok(CONFIG.startsWith(tmpdir()), "never the real config.json");
 assert.ok(DATA.startsWith(tmpdir()), "never the real data folder");
 const G = globalThis as any;
 const ME = { id: "111111111111111111", names: ["Super", "thesupersupersigma"] };
@@ -375,6 +378,139 @@ await test("runs and exports have no notes, and not who's on the don't-remember 
 await test("settings are validated; the don't-remember list can't be set through the config API", {}, () => {
   const next = applyPatch(cfg, { refreshHours: 0, profilesOff: ["../x", GUILD], memProvider: "nope", dontRemember: [BOB], notes: 1 });
   assert.deepEqual([next.refreshHours, next.profilesOff, next.memProvider, next.dontRemember, next.notes], [1, [GUILD], "anthropic", [], true]);
+});
+
+process.stdout.write("\ndelete all data\n");
+
+const NOTHING = { secrets: false, settings: false };
+const wipe = async (also = NOTHING) => {
+  const r = await deleteAll(engine, () => cfg, also);
+  Object.assign(cfg, r.cfg);
+  return r;
+};
+/** Some of everything: a run with an export, a transcript, a profile, notes, a draft, logs in memory. */
+const fill = async () => {
+  clean();
+  runs.start("old", "", ME, cfg);
+  const id = runs.live()!.id;
+  await fire("bob", "hear this", "voice=1&mention=1");
+  await until("drafted", () => engine.drafts.size >= 1);
+  runs.stop();
+  exportRun(id, true);
+  notes({ server: { about: "Games." }, people: { P1: { into: "Valorant." } } });
+  cfg.profiles = cfg.notes = true;
+  await refresh();
+  return id;
+};
+const SETUP = { sendMode: "draft", providerKeys: { anthropic: "sk-SECRET", groq: "sk-SECRET2" }, discordToken: "tok-SECRET" } as const;
+
+await test("everything under data/ and in memory is gone, with counts; settings, keys and everything else stay", SETUP, async () => {
+  await fill();
+  for (const d of ["runs", "media-cache", "servers"]) assert.ok(readdirSync(join(DATA, d)).length, d);
+  const outside = mkdtempSync(join(tmpdir(), "dmcp-test-outside-"));
+  writeFileSync(join(outside, "keep.txt"), "x");
+  mkdirSync(join(DATA, "servers", "1"));
+  symlinkSync(outside, join(DATA, "servers", "1", "link"), "junction");
+  engine.killUser(ALICE, true);
+  engine.dontRemember({ id: "5", name: "Told" }, true);
+  cfg.stoppedChannels = { [MEMES]: "kill" };
+  await fire("bob", "are you a bot", "");
+  const before = { ...cfg };
+  const { wiped } = await wipe();
+  assert.deepEqual(readdirSync(DATA), []);
+  assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "x", "a link in there isn't followed");
+  assert.deepEqual([wiped.runs, wiped.servers, wiped.people, wiped.drafts], [1, 2, 1, 1]);
+  assert.ok(wiped.files >= 8 && wiped.bytes > 500);
+  const live = engine.live();
+  assert.deepEqual([engine.drafts.size, live.people, live.alerts, live.run, live.mediaUsage, engine.running], [0, [], [], null, {}, false]);
+  assert.deepEqual(cfg, { ...before, killedUsers: [], dontRemember: [], stoppedChannels: {} });
+  assert.deepEqual([cfg.discordToken, cfg.providerKeys], ["tok-SECRET", { anthropic: "sk-SECRET", groq: "sk-SECRET2" }]);
+  // and it all still works afterwards
+  engine.running = true;
+  await fill();
+  assert.ok(readdirSync(join(DATA, "media-cache")).length && note(BOB.id));
+});
+
+await test("secrets only when ticked: out of memory and out of config.json", { ...SETUP, saveSecrets: true }, async () => {
+  saveConfig(cfg);
+  assert.match(readFileSync(CONFIG, "utf8"), /SECRET/);
+  await wipe();
+  saveConfig(cfg);
+  assert.match(readFileSync(CONFIG, "utf8"), /tok-SECRET/);
+  await wipe({ secrets: true, settings: false });
+  saveConfig(cfg);
+  assert.deepEqual([cfg.discordToken, cfg.providerKeys], ["", {}]);
+  assert.doesNotMatch(readFileSync(CONFIG, "utf8"), /SECRET/);
+});
+
+await test("settings only when ticked; keys stay with their addresses, and the kill switch stays on", { ...SETUP, systemPrompt: "mine", cooldownSec: 77, killAll: true, saveSecrets: true, providerUrls: { custom: "https://my.server/v1" } }, async () => {
+  await wipe();
+  assert.deepEqual([cfg.systemPrompt, cfg.cooldownSec, cfg.watched.length], ["mine", 77, 3]);
+  await wipe({ secrets: false, settings: true });
+  assert.deepEqual([cfg.systemPrompt, cfg.cooldownSec, cfg.watched], [DEFAULTS.systemPrompt, DEFAULTS.cooldownSec, []]);
+  assert.deepEqual([cfg.discordToken, cfg.providerKeys.groq, cfg.providerUrls.custom, cfg.saveSecrets, cfg.killAll], ["tok-SECRET", "sk-SECRET2", "https://my.server/v1", true, true]);
+});
+
+await test("a running run is stopped first; replies and refreshes in the works leave nothing behind", { trigger: "mention" }, async (t) => {
+  clean();
+  runs.start("running", "", ME, cfg);
+  cfg.profiles = cfg.notes = true;
+  process.env.MOCK_DELAY_MS = "600";
+  await fire("alice", "hi", "channel=memes");
+  await fire("bob", "yo");
+  const going = assert.rejects(refresh());
+  await sleep(100);
+  await wipe();
+  await going;
+  assert.deepEqual([runs.active, readdirSync(DATA)], [false, []]);
+  await sleep(900);
+  assert.deepEqual([readdirSync(DATA), (await t.sent()).length, engine.drafts.size], [[], 0, 0]);
+});
+
+await test("a voice message being transcribed meanwhile isn't cached afterwards", SETUP, async () => {
+  clean();
+  process.env.MOCK_DELAY_MS = "500";
+  const n = (await mock()).stt.length;
+  await fire("bob", "x", "voice=1");
+  await sleep(50);
+  assert.equal((await mock()).stt.length, n + 1);
+  await wipe();
+  await sleep(700);
+  assert.deepEqual(existsSync(join(DATA, "media-cache")) ? readdirSync(join(DATA, "media-cache")).filter((f) => /^[0-9a-f]{32}/.test(f)) : [], []);
+});
+
+await test("a draft being sent by hand doesn't come back", { sendMode: "draft" }, async (t) => {
+  clean();
+  engine.partGapMs = () => 400;
+  process.env.MOCK_BODY = "a\n|||\nb";
+  await fire("bob", "yo");
+  await until("drafted", () => engine.drafts.size === 1);
+  const sending = engine.sendDraft([...engine.drafts.keys()][0]).catch(() => {});
+  await until("1 part", () => outs().length === 1);
+  await wipe();
+  await sending;
+  assert.deepEqual([engine.drafts.size, (await t.sent()).length], [0, 1]);
+});
+
+await test("one server, one run, the media cache", SETUP, async () => {
+  const id = await fill();
+  runs.start("second", "", ME, cfg);
+  const active = runs.live()!.id;
+  assert.throws(() => runs.remove(active), /still going/);
+  assert.throws(() => runs.remove("../servers"), /Bad run id/);
+  assert.ok(runs.remove(id).files >= 4);
+  assert.ok(!existsSync(runDir(id)) && existsSync(runDir(active)));
+  assert.ok(engine.media.wipe().files >= 1);
+  assert.ok(!existsSync(join(DATA, "media-cache")) && existsSync(server));
+  mkdirSync(join(DATA, "servers", "1"));
+  assert.equal(engine.memory.eraseScope("servers", GUILD).files, 4);
+  assert.ok(!existsSync(server) && existsSync(join(DATA, "servers", "1")));
+  assert.throws(() => engine.memory.eraseScope("servers", ".."), /Bad id/);
+  assert.equal(engine.memory.eraseScope("servers", "404").files, 0);
+});
+
+await test("nothing outside data/ can be named", {}, () => {
+  for (const p of ["..", ".", "", "a/b", "a\\b", "../x"]) assert.throws(() => erase(p), /Bad path/);
 });
 
 process.exit();

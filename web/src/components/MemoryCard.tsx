@@ -2,14 +2,15 @@ import { NotebookText, RefreshCw, RotateCcw, Trash2, UserRoundCheck, UserRoundX 
 import { useEffect, useState } from "react";
 import { PERSON_SECTIONS, SERVER_SECTIONS } from "../../../shared/memory.ts";
 import type { AppState, MemoryScope, Note } from "../../../shared/types.ts";
-import { api } from "../api.ts";
+import { api, size } from "../api.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { ProviderPicker, ProviderSetup } from "./Providers.tsx";
-import { Button, Card, Field, Slider, Switch, useAction } from "./ui.tsx";
+import { Button, Card, Field, Slider, Switch, useAction, useToast } from "./ui.tsx";
 
 export function MemoryCard({ state, onState, set, keyRev }: { state: AppState; onState: (s: AppState) => void; set: (patch: Record<string, unknown>) => Promise<void>; keyRev: number }) {
   const c = state.config;
   const act = useAction();
+  const toast = useToast();
   const [scopes, setScopes] = useState<MemoryScope[]>([]);
   const [busy, setBusy] = useState(false);
   const load = () => api.memory().then(setScopes, () => {});
@@ -58,6 +59,9 @@ export function MemoryCard({ state, onState, set, keyRev }: { state: AppState; o
                   <Trash2 size={14} /> Forget everyone
                 </Button>
               )}
+              <Button variant="danger" onClick={() => confirm(`Delete everything kept about ${s.name}: its profile and all notes?`) && void act(async () => (toast(`Deleted ${size(await api.deleteScope(s))}`, "ok"), await load()))()}>
+                <Trash2 size={14} /> Delete its folder
+              </Button>
             </div>
             <div className="hint">{s.updatedAt ? `Last updated ${new Date(s.updatedAt).toLocaleString()}` : "Not read yet"}</div>
             {s.kind === "servers" && (

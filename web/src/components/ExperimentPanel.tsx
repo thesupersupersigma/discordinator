@@ -1,8 +1,8 @@
-import { Download, FlaskConical, Play, Square, UserRoundCheck, UserRoundX } from "lucide-react";
+import { Download, FlaskConical, Play, Square, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppState, RunInfo, RunSummary, SuspicionLevel } from "../../../shared/types.ts";
-import { api } from "../api.ts";
-import { Button, Card, Field, Switch, useAction } from "./ui.tsx";
+import { api, size } from "../api.ts";
+import { Button, Card, Field, Switch, useAction, useToast } from "./ui.tsx";
 
 const LEVELS: SuspicionLevel[] = ["hint", "question", "accusation", "probe"];
 const WHY = { kill: "killed by you", pause: "paused: people pressed it", takeover: "you took over" };
@@ -136,6 +136,7 @@ function StartForm({ onStart }: { onStart: (name: string, notes: string) => void
 
 function PastRuns({ activeId }: { activeId: string | undefined }) {
   const act = useAction();
+  const toast = useToast();
   const [runs, setRuns] = useState<RunInfo[]>([]);
   const [picked, setPicked] = useState("");
   const [summary, setSummary] = useState<RunSummary | null>(null);
@@ -169,6 +170,11 @@ function PastRuns({ activeId }: { activeId: string | undefined }) {
           <Button onClick={act(async () => setDir((await api.exportRun(id, withText)).dir), "exported")}>
             <Download size={15} /> Export
           </Button>
+          {id !== activeId && (
+            <Button variant="danger" onClick={() => confirm("Delete this run, with its log and exports?") && void act(async () => (toast(`Deleted ${size(await api.deleteRun(id))}`, "ok"), setRuns(await api.runs())))()}>
+              <Trash2 size={15} /> Delete run
+            </Button>
+          )}
         </div>
         {dir && (
           <div className="hint exp-notes" role="status">

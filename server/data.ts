@@ -21,11 +21,12 @@ function measure(path: string): Deleted {
   }, { files: 0, bytes: 0 });
 }
 
-/** Deletes a file or folder inside data/ ("." = everything in it) and says how much that was. */
+/** Deletes a file or folder inside data/ (no path = everything in it) and says how much that was. */
 export function erase(...path: string[]): Deleted {
-  if (path.some((p) => /[\\/]|^\.\.?$/.test(p))) throw new Error("Bad path");
+  if (path.some((p) => /[\\/]|^\.{0,2}$/.test(p))) throw new Error("Bad path");
   const target = join(DATA, ...path);
   const size = measure(target);
+  if (!lstatSync(target, { throwIfNoEntry: false })) return size;
   for (const f of path.length ? [target] : readdirSync(DATA, { withFileTypes: true }).map((e) => join(DATA, e.name))) {
     rmSync(f, { recursive: true, force: true, maxRetries: 3 }); // a link is removed, not what it points to
   }

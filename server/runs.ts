@@ -5,9 +5,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Config, EventType, LiveRun, PublicConfig, RunInfo, RunSummary, SuspicionLevel, TimelineItem } from "../shared/types.ts";
+import type { Config, Deleted, EventType, LiveRun, PublicConfig, RunInfo, RunSummary, SuspicionLevel, TimelineItem } from "../shared/types.ts";
 import { publicConfig, SECRET_KEYS } from "./config.ts";
-import { DATA } from "./data.ts";
+import { DATA, erase } from "./data.ts";
 
 const DIR = join(DATA, "runs");
 
@@ -174,6 +174,12 @@ export class RunLog {
 
   private save(run: RunFile) {
     writeFileSync(join(runDir(run.id), "run.json"), JSON.stringify(run, null, 2));
+  }
+
+  remove(id: string): Deleted {
+    if (this.run?.id === id) throw new Error("That run is still going, stop it first");
+    runDir(id); // checks the id
+    return erase("runs", id);
   }
 
   /** No-op outside a run. With `prompt`, ties the event to that exact prompt text. */
