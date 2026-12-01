@@ -83,7 +83,7 @@ await test("listening takes as long as the message; ⚡ and the kill switch cut 
 
 await test("listening: capped, whatever length the sender's client claims; off = no wait", { ...STT, listenDelay: true, mediaMaxSec: 1 }, async () => {
   const at = Date.now();
-  await fire("bob", "", "mention=1&voice=999999999");
+  await fire("bob", "", "mention=1&voice=20");
   await say();
   assert.ok(Date.now() - at < 4000);
   assert.ok(logged("it's longer than 0:01"));

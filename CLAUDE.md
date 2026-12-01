@@ -12,7 +12,7 @@ Read `brainstorm.md` first: it's the design doc and decision log. Task prompts l
   (Node 22.18+, owner has Node 24), so server code must be *erasable* TS only: no enums, no parameter
   properties, no namespaces; imports use `.ts` extensions.
   - `discord.ts` REST + gateway client · `bot.ts` reply engine · `ai.ts` providers · `filter.ts`
-    output filter · `suspicion.ts` / `detectors.ts` message rules · `runs.ts` / `export.ts` run logs ·
+    output filter · `media.ts` / `ffmpeg.ts` media understanding · `suspicion.ts` / `detectors.ts` message rules · `runs.ts` / `export.ts` run logs ·
   `config.ts` config.json · `server.ts` HTTP API, SSE, static panel, CLI flags
 - `shared/types.ts` — types shared by server and panel (no runtime code, no Node imports)
 - `web/` — React 19 + Vite + `motion` + `lucide-react` panel, built to `dist/web`
@@ -24,7 +24,7 @@ Read `brainstorm.md` first: it's the design doc and decision log. Task prompts l
   inject messages with `curl "localhost:7999/fire?from=bob&text=hi&mention=1"` (`reply=1` = reply to
   the owner's last message; users: bob, alice, carl), read what was sent at `localhost:7999/`.
   `MOCK_DELAY_MS=3000` slows the model; `MOCK_BAD=1|2` makes it output a slur.
-- `npm test` offline tests (`dev/test-queue.ts`, `dev/test-experiment.ts`, ~1 min); stop `npm run mock` first, they share :7999.
+- `npm test` offline tests (`dev/test-queue.ts`, `dev/test-experiment.ts`, `dev/test-media.ts`, ~2 min); stop `npm run mock` first, they share :7999.
 - `npm run typecheck` must pass before you commit.
 
 ## Rules

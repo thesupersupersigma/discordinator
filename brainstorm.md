@@ -10,7 +10,7 @@
 > This doc is a living record. Nothing gets deleted — ideas move between
 > sections as decisions get made. Add a date when you move something.
 
-Last updated: 2026-11-30 (late, 3)
+Last updated: 2026-12-01
 
 ---
 
@@ -302,6 +302,47 @@ especially voice messages. `prompts/03_media.md`.**
 - Realism hook: a reply to a voice message can't go out sooner than the
   message's length (someone has to listen first).
 
+### 1.16 Task 03 built: how A–D work — 2026-12-01
+- **A. Pipeline** (`media.ts`). Each picture, voice message etc. becomes a
+  bracketed text: `[voice message 0:12: "…"]`, `[image: …]`, `[gif: …]`,
+  `[video 0:21: frames show …; audio: "…"]`. Anything not understood keeps
+  today's `[attached: …]`. Only the text is cached (`data/media-cache/`, file
+  name = hash of the attachment id); downloads are never kept.
+  - What's being answered is looked at first, then newest first. Items already
+    in the cache don't count against the cap. A reply waits at most 45 s for
+    media. A failure is retried after a minute at the earliest.
+  - Transcripts and captions go through the same detectors as typed text:
+    crisis hold, under-18, bot questions (captions only count as probes: a
+    caption saying "robot" isn't someone asking). A text with an age in it is
+    never cached on disk and is hidden in the run.
+  - Only Discord's own hosts are downloaded from, never an embed's original
+    link. Outside text can't contain brackets, quotes, `<` or line breaks.
+- **B. Voice.** Transcribed on arrival when the AI or a run is on, but not for
+  killed people or stopped channels. `message_in` is logged once the
+  transcript is there, with the time it arrived.
+  - A speech-to-text key belongs to the server it was entered for; changing
+    the server forgets it. http:// only for localhost.
+  - The listening wait is capped at "longest voice message": the length is
+    whatever the sender's client claims. ⚡ skips it, ■ and the kill switch
+    drop the reply. It doesn't apply to drafts sent by hand.
+- **C. Vision.** "Can see pictures" per model, guessed from the id
+  (`shared/models.ts`) until ticked or unticked. Videos are always described,
+  also in direct mode (taking them apart for every reply is slow).
+  - Resizing is done by Discord's media proxy (`format`/`width`/`height` on
+    `proxy_url`), so it needs no dependency and no ffmpeg.
+  - In direct mode no rule of ours sees the picture, so the prompt makes the
+    model do it: it answers only POSSIBLE CRISIS (→ alert, nothing sent), and
+    the deflect rule covers bot questions written in pictures. If the provider
+    refuses the pictures, it's asked again without them. An age inside a
+    picture isn't detected in direct mode.
+  - ffmpeg gets strangers' files: the type is read from the content, the
+    demuxer forced, and network protocols are off, so a playlist dressed up as
+    a video can't make it read other files.
+- **D. Panel.** Media card, per-day usage (last 7 days), speech/vision-looking
+  models listed first in the dropdowns. The run's `media` event carries the
+  text as `content`, so exports without text leave it out.
+- The mock refuses to contact anything it doesn't fake.
+
 ---
 
 ## 2. Under Consideration
@@ -313,6 +354,7 @@ especially voice messages. `prompts/03_media.md`.**
   channel (unhinged in #memes, normal in DMs).
 - **Image understanding** — send attached images to the model (both providers
   support vision on some models).
+  → 2026-12-01: built, see 1.16.
 - **Reactions** — let the model react with an emoji instead of (or as well
   as) replying.
 - **Packaging** — single-exe via Node SEA or a Tauri wrapper so it runs
@@ -441,6 +483,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (later)**: Task 03 built (1.16): voice messages, images, GIFs,
+  videos, stickers, Media card. Tested against the mock, real ffmpeg and
+  headless Chrome only, not real Discord, speech-to-text or vision models.
 
 - **2026-12-01**: Task 03 written (1.15: media understanding).
 

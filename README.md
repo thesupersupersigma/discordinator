@@ -65,6 +65,23 @@ The model can answer `SKIP` to stay quiet. It never replies to your own messages
 ### When several people want an answer
 Pings, replies to you and DMs queue up per channel while the AI is busy or cooling down (max 5 waiting, oldest dropped). Everyone waiting is answered in one generation, each with their own Discord reply, sent back to back with a short typing-sized gap. The cooldown is the gap between generations. In **Anything** mode, ordinary messages aren't queued. ■ empties the queue; ⚡ skips the cooldown.
 
+### Media
+The AI can understand what people post. Everything is in the **Media** card: a master switch, one per type, and limits.
+
+| What | Needs | Without it |
+|---|---|---|
+| **Voice messages, audio** | a speech-to-text server and its key: Groq, OpenAI, Silk (if its list has such a model) or your own, e.g. a local whisper server (no key needed) | `[attached: voice-message.ogg]` |
+| **Images, stickers** | a main model that can see, or a vision model (Claude Haiku by default, uses your Anthropic key) that describes them | `[attached: meme.png]` |
+| **GIFs** | same; only their thumbnail is seen unless ffmpeg is installed | `[attached: …]` or just the link |
+| **Videos** | a vision model; frames and sound need ffmpeg, else it's the thumbnail | `[video]` or `[attached: …]` |
+
+- **ffmpeg is optional:** `winget install Gyan.FFmpeg`, then restart. The card shows whether it was found.
+- **"… can see pictures"** (per model): on = the model gets the pictures themselves, again for every reply while they're in the context, which costs more. Off = each one is described once and the description is reused.
+- **Listen before replying:** a reply to a voice message goes out no sooner than it takes to listen to it. ⚡ skips the wait.
+- If something can't be understood (too big, too long, expired, provider down), the reply goes out anyway and the log says why.
+- **Privacy:** people's voice messages and pictures are sent to the providers you picked. Transcripts and descriptions are kept in `data/media-cache/` on your PC (gitignored), the files themselves aren't. Delete the folder to forget them. Voice messages of people on your kill list, or in stopped channels, aren't transcribed.
+- Transcripts and descriptions go through the same crisis, under-18 and "is it a bot" checks as typed messages. When the model gets a picture directly, it's told to flag a possible crisis itself: you get an alert and nothing is sent.
+
 ### System prompts
 **Personality** has two tabs. **Default** is used by every model without its own prompt. **This model** shows what the selected model uses: *Customize for this model* copies the default in so you can change it, *Reset to default* removes it.
 
@@ -87,11 +104,11 @@ npm start -- --no-open       # don't open the browser
 npm run serve                # run without rebuilding the panel
 npm run dev                  # hot-reload: API on :7171 + Vite on :5173
 npm run typecheck            # tsc on server + web
-npm test                     # offline tests, about a minute (stop npm run mock first)
+npm test                     # offline tests, about two minutes (stop npm run mock first)
 npm run mock                 # offline: fake Discord + fake AI (token "good-token"), see dev/mock.ts
 ```
 
-Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `ANTHROPIC_API_KEY`, `SILK_API_KEY`, `PORT`.
+Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `ANTHROPIC_API_KEY`, `SILK_API_KEY`, `STT_API_KEY`, `PORT`.
 
 ### Secrets
 By default your token and API keys live **in memory only** and are forgotten when the server stops. Turn on **Remember token & keys** to save them in `config.json` (gitignored). Non-secret settings (prompt, sliders, watched channels) are always saved there.
@@ -108,6 +125,8 @@ server/
   discord.ts   Discord REST + gateway client (no deps; Node's built-in fetch/WebSocket)
   bot.ts       auto-reply engine: triggers, cooldowns, prompt building, drafts
   ai.ts        Anthropic + Silk Compute providers
+  media.ts     pictures, GIFs, videos, voice messages → text; cache and limits
+  ffmpeg.ts    optional: frames and sound out of videos and GIFs
   filter.ts    n-word / blocked-word output filter
   suspicion.ts rules for messages about it being an AI, and when to pause
   detectors.ts under-18 and crisis rules
@@ -117,6 +136,7 @@ server/
   config.ts    load/save/validate config.json
 shared/
   types.ts     types shared by server + panel
+  models.ts    guesses from a model's id: can it see, is it speech-to-text
 web/
   src/         React panel (App, components/, styles.css)
 dev/
