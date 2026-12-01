@@ -475,6 +475,22 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   what people *said* to or near the account so it stays consistent. No
   schedules, routines, whereabouts or personal identifiers; viewable,
   editable, forgettable; never exported.
+- Update (2026-12-01, Super asked again): **people notes widened** to
+  everyone active in watched channels: what they're into, how they talk,
+  who they joke with, running jokes, what the account told them. Still
+  built only from what they post in watched channels, and still no
+  online times, schedules, routines, whereabouts, identifiers or sensitive
+  topics (server-wide activity by hour stays in the server profile).
+  Added a **don't-remember list** (some people will be told about the
+  study), notes deleted for under-18-flagged and kill-switched people.
+- **Delete all data** button (typed confirmation; optional: also remove
+  token/keys, also reset settings) plus per-server / per-run deletes.
+- **Data layout:** `data/servers/<guildId>/{server.md,server.json,people/}`,
+  `data/runs/`, `data/media-cache/`.
+- **"Are you a bot" again:** Super wants it to keep denying until he gets
+  there. Still not built. Added instead: **go quiet until I take over**
+  (the account goes silent in that channel, like someone AFK) as an
+  alternative to deflecting, with the alert on the first question.
 
 ---
 
@@ -616,6 +632,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (afternoon)**: Task 06 extended: people notes (with limits +
+  don't-remember list), Delete all data, per-server data folders, "go quiet"
+  option on bot questions.
 
 - **2026-12-01**: Task 06 written (1.21: first-question alert, debug echo,
   log delete + blue highlight, server profiles, conversation memory;
