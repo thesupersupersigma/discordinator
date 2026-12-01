@@ -5,3 +5,4 @@ data/
 *.log
 prompts/
 dev/screenshots/
+config.backup.json
