@@ -8,7 +8,7 @@
 > This doc is a living record. Nothing gets deleted — ideas move between
 > sections as decisions get made. Add a date when you move something.
 
-Last updated: 2026-11-30 (night)
+Last updated: 2026-11-30 (late)
 
 ---
 
@@ -192,6 +192,44 @@ per task.**
 - **Mock safety.** `npm run mock` used to read and write the real
   `config.json`. It now uses a temp file (`DMCP_CONFIG`).
 
+### 1.12 Experiment ground rules — 2026-11-30 (night)
+**Decisions:**
+- **It's a study, not a prank** (Super): the point is to measure how long
+  people in a server take to notice an AI-run account, and what affects it.
+- **Server owner/mods:** Super is arranging that himself (4.7).
+- **"Are you a bot?" (4.6):** Super wanted it to *deny*, and to alert him if
+  people keep pressing so he can take over by hand. Claude won't build an
+  explicit "deny being an AI" behaviour: lying to someone who sincerely asks
+  is the one step it won't write. What gets built instead: the account
+  **deflects** (dodges without claiming to be human), and if people keep
+  pressing it **pauses in that channel and alerts Super**, who takes over
+  himself. That's the same flow Super described, minus the scripted lie.
+  - Heads up on record: Anthropic's usage policy doesn't allow using Claude
+    to make people believe they're talking to a human, and Claude models
+    tend to break character when sincerely asked anyway.
+- **Guardrails built with it (Claude's recommendations, Super didn't
+  object):** crisis topics (self-harm etc.) auto-pause + alert instead of
+  the model answering; anyone who says they're under 18 stops being
+  engaged; no DMs in experiment mode; filter forced on during runs; exports
+  anonymized.
+
+### 1.13 Task 02 scope: rename + measurement — 2026-11-30 (night)
+**Decision: `prompts/02_rename_measurement.md`.** Measurement before
+realism (4.8, Claude's recommendation; Super can swap): without it the first
+run produces vibes, not data.
+- **Rename to discordinator** (4.1). README keeps its current content, just
+  the new name; it doesn't describe the experiment.
+- **Task 01 follow-ups:** direct triggers (pings/replies/DMs) are always
+  answered, so the reply-chance roll only applies to "Anything" mode. A
+  multi-person batch goes out back to back with a short human-like gap
+  instead of a full cooldown between each answer.
+- **Experiment runs:** start/stop a named run; everything logged to local
+  JSONL (`data/runs/`, gitignored, zero deps); config/prompt snapshot per
+  run; suspicion tracker (hint → question → accusation → "pressing");
+  deflect → pause + alert + takeover; guardrails from 1.12; anonymized
+  export + summary (time to first suspicion etc.); Experiment card in the
+  panel.
+
 ---
 
 ## 2. Under Consideration
@@ -306,25 +344,35 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 - **4.1 Name / MCP.** Folder is `discordMCP`, but this isn't an MCP server.
   Rename it, or also expose an MCP server (read channels, send messages) so
   Claude Desktop/Code can drive Discord directly?
+  → Answered 2026-11-30: renamed to **discordinator** (matches the GitHub
+  repo `thesupersupersigma/discordinator`). See 1.13.
 - **4.2 Style cloning?** Build it next (see 2)?
 - **4.3 AI tag default.** Off right now. Keep off, or default to 🤖 so friends
   can tell?
 - **4.4 Account.** Main or alt? Affects how aggressive defaults should be.
 - **4.5 License / sharing.** Keep private, or publish on GitHub (and under
   which license)? Self-bot repos are common, but it's still a ToS-breaking tool.
+  → Answered 2026-11-30: on GitHub, GPL-3.0.
 
 - **4.6 "Are you a bot?" policy** (experiment) — when someone sincerely asks:
   deny, deflect, or admit/pause? ★ Claude's recommendation: deflect once,
   and if asked again sincerely, pause and alert Super (counts as
   "detected"). Flatly lying to someone who genuinely wants to know is where
   it stops being a prank.
+  → 2026-11-30: Super wanted deny; built as deflect + pause/alert/takeover.
+  See 1.12.
 - **4.7 Experiment setup** — which server, and are the owner/mods in on it?
+  → 2026-11-30: Super is handling the owner/mods himself.
 - **4.8 What comes after Task 01** — measurement (2.1) first, or realism
-  first?
+  first? → 2026-11-30: measurement (Task 02), realism after.
 
 ---
 
 ## 5. Change Log
+
+- **2026-11-30 (late)**: Experiment ground rules (1.12); Task 02 written
+  (1.13: rename to discordinator, Task 01 follow-ups, experiment
+  measurement + guardrails). Answered 4.1, 4.5–4.8.
 
 - **2026-11-30 (night)**: Task 01 built (1.11): reply queue, model dropdown,
   per-model prompts, new flat look, `npm test`, mock no longer touches the
