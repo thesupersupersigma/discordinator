@@ -20,6 +20,7 @@ export interface CompleteOpts {
   maxTokens: number;
   system: string;
   user: string;
+  signal?: AbortSignal;
 }
 
 async function readError(res: Response): Promise<string> {
@@ -49,6 +50,7 @@ export async function complete(o: CompleteOpts): Promise<string> {
   if (o.provider === "anthropic") {
     const res = await fetch(`${ANTHROPIC}/messages`, {
       method: "POST",
+      signal: o.signal,
       headers: { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
         model: o.model,
@@ -64,6 +66,7 @@ export async function complete(o: CompleteOpts): Promise<string> {
 
   const res = await fetch(`${SILK}/chat/completions`, {
     method: "POST",
+    signal: o.signal,
     headers: { Authorization: `Bearer ${o.apiKey}`, "content-type": "application/json" },
     body: JSON.stringify({
       model: o.model,

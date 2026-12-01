@@ -13,7 +13,7 @@ Everything is TypeScript: a zero-dependency Node server (`server/`) plus a React
 Needs **Node 22.18+** (Node 24 recommended; it runs `.ts` files directly).
 
 ```powershell
-cd C:\Users\thesupersupersigma\Desktop\project5discordinator
+cd C:\Users\thesupersupersigma\Desktop\project5\discordinator
 npm install
 npm start
 ```

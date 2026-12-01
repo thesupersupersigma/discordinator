@@ -1,8 +1,9 @@
 // The auto-reply engine: decides when to reply, builds the prompt, and sends (or drafts) the message.
 import { complete, PROVIDERS } from "./ai.ts";
-import type { Config, Draft, LogLevel, WatchedChannel } from "../shared/types.ts";
-import { displayName, type DiscordClient, type DMessage } from "./discord.ts";
+import type { Config, Draft, Live, LogLevel, WatchedChannel } from "../shared/types.ts";
+import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
 import { checkText, maskForLog, parseBlockedWords } from "./filter.ts";
+import { effectivePrompt, type RunLog } from "./runs.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -47,6 +48,16 @@ export function parseReplies(raw: string, ids: string[]): Map<string, string> {
 
 const isSkip = (s: string) => !s.trim() || /^SKIP\.?$/i.test(s.trim());
 
+/** How a message came to be; logged with it when it's finally sent. */
+interface Origin {
+  prompt: string;
+  provider: string;
+  model: string;
+  triggeredAt: number;
+  genMs: number;
+  batch: number;
+}
+
 export class Engine {
   drafts = new Map<string, Draft>();
   batchGapMs = () => 1500 + Math.random() * 2500; // tests shorten it
@@ -55,11 +66,15 @@ export class Engine {
   private busy = new Set<string>(); // channels being handled: generating, sending or waiting out the cooldown
   private queue = new Map<string, DMessage[]>(); // direct triggers waiting, per channel, oldest first
   private waiting = new Map<string, () => void>(); // channel → cut its cooldown wait short
+  private origins = new Map<string, Origin>(); // draft id → origin
+  private receivedAt = new WeakMap<DMessage, number>();
+  private runs: RunLog;
   private getCfg: () => Config;
   private getDc: () => DiscordClient | null;
   private emit: (event: string, data: unknown) => void;
 
-  constructor(getCfg: () => Config, getDc: () => DiscordClient | null, emit: (event: string, data: unknown) => void) {
+  constructor(getCfg: () => Config, getDc: () => DiscordClient | null, emit: (event: string, data: unknown) => void, runs: RunLog) {
+    this.runs = runs;
     this.getCfg = getCfg;
     this.getDc = getDc;
     this.emit = emit;
@@ -79,6 +94,13 @@ export class Engine {
     this.emit("log", { t: Date.now(), level, text });
     const tag = level.toUpperCase().padEnd(5);
     console.log(`[${new Date().toLocaleTimeString()}] ${tag} ${text}`);
+  }
+
+  live(): Live {
+    return { run: this.runs.live() };
+  }
+  private pushLive() {
+    this.emit("live", this.live());
   }
 
   private watched(channelId: string) {
@@ -102,6 +124,17 @@ export class Engine {
     const mentioned = pinged || repliedToMe;
     const why = pinged ? "  ← pinged you" : repliedToMe ? "  ← replied to you" : "";
     this.log("in", `${channelLabel(w)} — ${displayName(m.author)}: ${cleanContent(m) || "(empty)"}${why}`);
+    this.receivedAt.set(m, Date.now());
+    this.runs.event("message_in", w.id, {
+      messageId: m.id,
+      authorId: m.author.id,
+      names: allNames(m.author, m.member),
+      content: cleanContent(m),
+      isDirect: mentioned || isDM,
+      mentions: (m.mentions ?? []).map((u) => ({ userId: u.id, names: allNames(u, u.member) })),
+      replyTo: m.referenced_message ? { messageId: m.referenced_message.id, userId: m.referenced_message.author.id, names: allNames(m.referenced_message.author) } : null,
+    });
+    this.pushLive();
 
     const wouldTrigger = cfg.trigger === "all" || (cfg.trigger === "mention" && (mentioned || isDM));
     if (!this.running) {
@@ -187,6 +220,7 @@ export class Engine {
 
   /** Generate and send (or draft) one answer per trigger. null = ⚡, which answers the latest message. */
   private async respond(w: WatchedChannel, triggers: DMessage[] | null) {
+    const startedAt = Date.now();
     try {
       const cfg = this.getCfg();
       const dc = this.getDc();
@@ -223,18 +257,21 @@ export class Engine {
       ].join("\n");
       if (triggers && triggers.length > 1) this.log("ai", `answering ${[...new Set(triggers.map((t) => displayName(t.author)))].join(" + ")} together`);
 
-      const prompt = cfg.systemPrompts[`${cfg.provider}:${cfg.model}`] ?? cfg.systemPrompt;
+      const prompt = effectivePrompt(cfg);
       const apiKey = cfg[PROVIDERS[cfg.provider].keyField];
       const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) };
       const guard = cfg.slurFilter
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
         : "";
+      let genMs = 0;
       let answers: { to: DMessage | null; text: string }[] = [];
       for (let attempt = 1; attempt <= 2; attempt++) {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
+        const askedAt = Date.now();
         const raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system: fill(prompt) + guard + extraNudge, user });
+        genMs += Date.now() - askedAt;
 
         let bodies: { to: DMessage | null; body: string }[] = [{ to: triggers && target, body: raw }];
         if (triggers && triggers.length > 1) {
@@ -260,6 +297,8 @@ export class Engine {
 
       for (const [i, { to, text }] of answers.entries()) {
         const replyTo = cfg.replyAsReply ? to : null;
+        const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
+        const origin: Origin = { prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1 };
         if (cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),
@@ -271,6 +310,7 @@ export class Engine {
             createdAt: Date.now(),
           };
           this.drafts.set(draft.id, draft);
+          this.origins.set(draft.id, origin);
           this.lastSend.set(w.id, Date.now());
           this.emit("drafts", [...this.drafts.values()]);
           this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${text}`);
@@ -282,7 +322,7 @@ export class Engine {
           return;
         }
         try {
-          await this.deliver(w, text, replyTo?.id ?? null);
+          await this.deliver(w, text, replyTo?.id ?? null, origin);
         } catch (e) {
           this.log("error", (e as Error).message); // one failed send shouldn't cost the others their answer
         }
@@ -292,7 +332,7 @@ export class Engine {
     }
   }
 
-  private async deliver(w: WatchedChannel, text: string, replyTo: string | null) {
+  private async deliver(w: WatchedChannel, text: string, replyTo: string | null, origin: Origin | undefined) {
     const cfg = this.getCfg();
     const dc = this.getDc();
     if (!dc) throw new Error("Not connected to Discord");
@@ -300,9 +340,12 @@ export class Engine {
       await dc.typing(w.id).catch(() => {});
       await sleep(Math.min(1200 + text.length * 45, 8000));
     }
-    await dc.send(w.id, text, replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined);
+    const sent = await dc.send(w.id, text, replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined);
     this.lastSend.set(w.id, Date.now());
     this.log("out", `${channelLabel(w)} — you: ${text}`);
+    const { prompt, triggeredAt, ...rest } = origin ?? {};
+    this.runs.event("message_out", w.id, { messageId: sent?.id, content: text, replyToMessageId: replyTo, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
+    this.pushLive();
   }
 
   async sendDraft(id: string, content?: string) {
@@ -312,7 +355,8 @@ export class Engine {
     this.drafts.delete(id);
     this.emit("drafts", [...this.drafts.values()]);
     try {
-      await this.deliver(w, (content ?? d.content).slice(0, 2000), d.replyTo);
+      await this.deliver(w, (content ?? d.content).slice(0, 2000), d.replyTo, this.origins.get(id));
+      this.origins.delete(id);
     } catch (e) {
       this.log("error", (e as Error).message);
       throw e;
@@ -321,6 +365,7 @@ export class Engine {
 
   discardDraft(id: string) {
     this.drafts.delete(id);
+    this.origins.delete(id);
     this.emit("drafts", [...this.drafts.values()]);
   }
 }

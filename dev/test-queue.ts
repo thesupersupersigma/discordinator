@@ -1,57 +1,10 @@
-// Reply-queue and prompt tests, offline: runs the real Engine + DiscordClient against dev/mock.ts.
-//   npm test        (stop `npm run mock` first, both use port 7999)
-import "./mock.ts";
+// Reply-queue and prompt tests, offline.
+//   npm test        (stop "npm run mock" first, both use port 7999)
 import assert from "node:assert/strict";
-import type { Config, Draft, LogEntry } from "../shared/types.ts";
-
-const { applyPatch, DEFAULTS } = await import("../server/config.ts");
-const { DiscordClient } = await import("../server/discord.ts");
-const { Engine, parseReplies } = await import("../server/bot.ts");
-
-const GENERAL = "700000000000000001";
-const watched = [{ id: GENERAL, name: "general", guildId: "900000000000000001", guildName: "Sigma Squad" }];
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-console.log = () => {}; // the engine prints every log line
-
-let cfg: Config;
-let logs: LogEntry[] = [];
-const client = new DiscordClient("good-token");
-await client.login();
-let engine: InstanceType<typeof Engine>;
-client.on("message", (m) => void engine.onMessage(m));
-await new Promise<void>((r) => client.on("status", (s) => s === "ready" && r()));
-
-const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; promptCount: number; lastPrompt: any };
-const fire = async (from: string, text: string, how = "mention=1") =>
-  ((await (await fetch(`http://127.0.0.1:7999/fire?from=${from}&text=${encodeURIComponent(text)}&${how}`)).json()) as { fired: string }).fired;
-const ref = (s: any) => s.message_reference?.message_id;
-const outs = () => logs.filter((l) => l.level === "out");
-const logged = (s: string) => logs.some((l) => l.text.includes(s));
-async function until(what: string, ok: () => boolean) {
-  for (let i = 0; i < 500; i++, await sleep(10)) if (ok()) return;
-  assert.fail(`timed out waiting for: ${what}\n${logs.map((l) => `${l.level} ${l.text}`).join("\n")}`);
-}
-
-/** Each test gets a fresh engine; sent() / prompts() count only what happened since it started. */
-async function test(name: string, patch: Partial<Config>, fn: (t: { sent: () => Promise<any[]>; prompts: () => Promise<number> }) => Promise<void>) {
-  cfg = { ...DEFAULTS, anthropicKey: "k", sendMode: "auto", cooldownSec: 0, typingSim: false, watched, ...patch };
-  logs = [];
-  process.env.MOCK_DELAY_MS = "150";
-  delete process.env.MOCK_BAD;
-  delete process.env.MOCK_BAD_FORMAT;
-  engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); });
-  engine.batchGapMs = () => 60;
-  engine.running = true;
-  const before = await mock();
-  try {
-    await fn({ sent: async () => (await mock()).sent.slice(before.sent.length), prompts: async () => (await mock()).promptCount - before.promptCount });
-    process.stdout.write(`  ok   ${name}\n`);
-  } catch (e) {
-    process.exitCode = 1;
-    process.stdout.write(`  FAIL ${name}\n${(e as Error).stack}\n`);
-  }
-  engine.running = false;
-}
+import type { Draft } from "../shared/types.ts";
+import { cfg, client, DEFAULTS, engine, Engine, fire, GENERAL, logged, logs, mock, outs, ref, runs, sleep, test, until } from "./harness.ts";
+const { applyPatch } = await import("../server/config.ts");
+const { parseReplies } = await import("../server/bot.ts");
 
 await test("everyone who pings during a generation gets their own reply, in one generation", {}, async (t) => {
   const a = await fire("bob", "yo what game");
@@ -89,7 +42,7 @@ await test("direct triggers ignore reply chance, in both modes; other messages r
 });
 
 await test("the default batch gap looks human", {}, async () => {
-  const gaps = Array.from({ length: 200 }, () => new Engine(() => cfg, () => client, () => {}).batchGapMs());
+  const gaps = Array.from({ length: 200 }, () => new Engine(() => cfg, () => client, () => {}, runs).batchGapMs());
   assert.ok(gaps.every((g) => g >= 1500 && g <= 4000));
 });
 

@@ -5,6 +5,50 @@ export type TriggerMode = "mention" | "all" | "manual";
 export type SendMode = "auto" | "draft";
 export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 
+// ---------- experiment runs ----------
+export type SuspicionLevel = "hint" | "question" | "accusation" | "probe";
+export type EventType =
+  | "message_in" | "message_out" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "config_change" | "run_start" | "run_end";
+
+export interface RunInfo {
+  id: string;
+  name: string;
+  notes: string;
+  startedAt: number;
+  endedAt: number | null;
+}
+
+/** Numbers only, no ids or names, so it can go into an export as is. */
+export interface RunSummary {
+  lengthMs: number;
+  messagesIn: number;
+  messagesOut: number;
+  people: number; // pinged it, replied to it or DMed it
+  repeatPeople: number; // did so more than once
+  repliesToIt: number;
+  suspicion: Record<SuspicionLevel, number>;
+  firstMs: Record<SuspicionLevel | "pause", number | null>; // since the run started
+  suspicionByDay: Record<string, Record<SuspicionLevel, number>>;
+  promptVersions: { hash: string; firstUsed: number; messages: number }[];
+}
+
+export interface TimelineItem {
+  t: number;
+  level: SuspicionLevel;
+  rule: string;
+  name: string;
+}
+
+export interface LiveRun extends RunInfo {
+  summary: RunSummary;
+  timeline: TimelineItem[];
+}
+
+/** Everything that changes with each message; pushed as one SSE event. */
+export interface Live {
+  run: LiveRun | null;
+}
+
 export interface WatchedChannel {
   id: string;
   name: string;
@@ -76,6 +120,7 @@ export interface AppState {
   gateway: string;
   running: boolean;
   drafts: Draft[];
+  live: Live;
 }
 
 export interface GuildInfo {

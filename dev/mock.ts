@@ -3,19 +3,22 @@
 //
 //   npm run mock                      → panel on http://localhost:7171, connect with token "good-token"
 //   curl "localhost:7999/fire?from=bob&text=yo&mention=1"   → inject a message (mention=1 pings you,
-//                                                             reply=1 makes it a reply to your message)
+//                                                             reply=1 makes it a reply to your message,
+//                                                             channel=general|memes|dm, nick=server nickname)
 //   curl localhost:7999/               → JSON: everything the app sent to Discord + the last model prompt
 //
 // MOCK_BAD=1 → the model's first answer contains a slur (filter retry test); MOCK_BAD=2 → always does.
 // MOCK_BAD_FORMAT=1 → when several people are waiting, ignore the <reply> block format (fallback test).
 // API key "bad-key" → the provider's /models answers 401.
+// MOCK_TEXT="hey" → the model always answers that. MOCK_429=1 → Discord rate limits every send.
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Never touch the owner's real config.json (this runs before server/config.ts loads).
+// Never touch the owner's real config.json or data/ (this runs before server/config.ts loads).
 process.env.DMCP_CONFIG ??= join(tmpdir(), "dmcp-mock-config.json");
+process.env.DMCP_DATA ??= join(tmpdir(), "dmcp-mock-runs");
 
 const realFetch = globalThis.fetch;
 const G = globalThis as any;
@@ -27,6 +30,7 @@ const USERS: Record<string, { id: string; username: string; global_name: string;
 };
 const GUILD = "900000000000000001";
 const GENERAL = "700000000000000001";
+const CHANNELS: Record<string, string> = { general: GENERAL, memes: "700000000000000002", dm: "600000000000000001" };
 const sent: any[] = [];
 const prompts: any[] = [];
 let modelFetches = 0;
@@ -54,12 +58,14 @@ globalThis.fetch = (async (input: any, init?: any) => {
       ]);
     if (p === "/guilds/900000000000000002/channels") return j([{ id: "710000000000000001", type: 0, name: "scripting", position: 0 }]);
     if (p === "/users/@me/channels") return j([{ id: "600000000000000001", type: 1, recipients: [USERS.bob], last_message_id: "5" }]);
-    if (p.startsWith(`/channels/${GENERAL}/messages?`)) return j([...history].slice(0, 50));
+    const chan = Object.values(CHANNELS).find((id) => p.startsWith(`/channels/${id}/messages`));
+    if (chan && init?.method !== "POST") return j(history.filter((m) => m.channel_id === chan).slice(0, 50));
     if (p.endsWith("/typing")) return new Response(null, { status: 204 });
-    if (p === `/channels/${GENERAL}/messages` && init?.method === "POST") {
+    if (chan) {
+      if (process.env.MOCK_429) return j({ retry_after: 0.1 }, 429);
       const body = JSON.parse(init.body);
-      sent.push(body);
-      const msg = { id: String(nextId++), channel_id: GENERAL, guild_id: GUILD, author: ME, content: body.content, type: 0 };
+      sent.push({ ...body, channel_id: chan });
+      const msg = { id: String(nextId++), channel_id: chan, author: ME, content: body.content, type: 0 };
       history.unshift(msg);
       return j(msg);
     }
@@ -76,6 +82,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     let text = `Super: mock reply #${c}`;
     const ids = [...JSON.stringify(body).matchAll(/- id (\d+), from /g)].map((m) => m[1]); // several people waiting
     if (ids.length && !process.env.MOCK_BAD_FORMAT) text = ids.map((id) => `<reply to="${id}">mock reply #${c} to ${id}</reply>`).join("\n");
+    if (process.env.MOCK_TEXT) text = process.env.MOCK_TEXT;
     if (process.env.MOCK_BAD === "1" && c === 1) text = "he said n" + "i" + "gg" + "ers lmao";
     if (process.env.MOCK_BAD === "2") text = "n 1 g g a";
     return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
@@ -119,11 +126,12 @@ createServer((req, res) => {
     const author = USERS[u.searchParams.get("from") ?? "bob"] ?? USERS.bob;
     const mention = u.searchParams.get("mention") === "1";
     const reply = u.searchParams.get("reply") === "1";
-    const myLast = history.find((m) => m.author.id === ME.id);
+    const channel = u.searchParams.get("channel") ?? "general";
+    const myLast = history.find((m) => m.author.id === ME.id && m.channel_id === (CHANNELS[channel] ?? GENERAL));
     const msg = {
       id: String(nextId++),
-      channel_id: GENERAL,
-      guild_id: GUILD,
+      channel_id: CHANNELS[channel] ?? GENERAL,
+      ...(channel === "dm" ? {} : { guild_id: GUILD, member: { nick: u.searchParams.get("nick") } }),
       author,
       content: (mention ? `<@${ME.id}> ` : "") + (u.searchParams.get("text") ?? "bro what's the best roblox game"),
       mentions: mention ? [ME] : [],

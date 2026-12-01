@@ -8,7 +8,8 @@ import { complete, listModels, PROVIDERS } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
 import type { AppState, ProviderId } from "../shared/types.ts";
 import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
-import { DiscordClient, displayName, type DChannel } from "./discord.ts";
+import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
+import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 
 // ---------- CLI ----------
 const args = process.argv.slice(2);
@@ -54,9 +55,13 @@ function broadcast(event: string, data: unknown) {
   for (const res of sse) res.write(payload);
 }
 
-const engine = new Engine(() => cfg, () => dc, broadcast);
+const runs: RunLog = new RunLog((text) => engine.log("error", text));
+const engine: Engine = new Engine(() => cfg, () => dc, broadcast, runs);
+const resumedRun = runs.resume();
+if (resumedRun) engine.log("info", `run "${resumedRun}" is still active`);
 
 function setCfg(next: Config) {
+  runs.configChange(cfg, next);
   cfg = next;
   saveConfig(cfg);
 }
@@ -69,6 +74,7 @@ function state(): AppState {
     gateway: gatewayState,
     running: engine.running,
     drafts: [...engine.drafts.values()],
+    live: engine.live(),
   };
 }
 
@@ -238,6 +244,26 @@ const routes: [string, RegExp, Handler][] = [
     broadcast("state", state());
     json(res, 200, state());
   }],
+
+  ["GET", /^\/api\/runs$/, (_q, res) => json(res, 200, listRuns())],
+
+  ["POST", /^\/api\/runs\/start$/, async (req, res) => {
+    const { name, notes } = await readBody(req);
+    const me = needDc().user!;
+    runs.start(String(name ?? ""), String(notes ?? ""), { id: me.id, names: allNames(me) }, cfg);
+    engine.log("info", "experiment run started");
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/runs\/stop$/, (_q, res) => {
+    runs.stop();
+    engine.log("info", "experiment run stopped");
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["GET", /^\/api\/runs\/([\w-]+)\/summary$/, (_q, res, [id]) => json(res, 200, tallyRun(readRun(id)).summary())],
 
   ["POST", /^\/api\/reply-now$/, async (req, res) => {
     const { channelId } = await readBody(req);

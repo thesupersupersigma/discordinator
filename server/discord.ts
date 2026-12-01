@@ -19,7 +19,8 @@ export interface DMessage {
   guild_id?: string;
   author: DUser;
   content: string;
-  mentions?: DUser[];
+  member?: { nick?: string | null }; // author's server profile, gateway only
+  mentions?: (DUser & { member?: { nick?: string | null } })[];
   attachments?: { filename: string }[];
   embeds?: unknown[];
   sticker_items?: { name: string }[];
@@ -52,6 +53,8 @@ export class DiscordError extends Error {
 }
 
 export const displayName = (u: DUser) => u.global_name || u.username;
+/** Every name people might call this user by, display name first. */
+export const allNames = (u: DUser, member?: { nick?: string | null }) => [...new Set([displayName(u), u.username, member?.nick].filter((n): n is string => !!n))];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
