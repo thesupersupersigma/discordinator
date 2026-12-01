@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { complete, listModels, scanLocal } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
-import type { Alert, AppState, LogEntry } from "../shared/types.ts";
+import type { Alert, AppState, LogEntry, MemoryScope } from "../shared/types.ts";
 import { applyPatch, cleanChannel, loadConfig, publicConfig, saveConfig, type Config } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
 import { exportRun } from "./export.ts";
@@ -73,6 +73,7 @@ void findFfmpeg().then((found) => {
   engine.media.ffmpeg = found;
   broadcast("state", state());
 });
+setInterval(() => engine.running && dc?.user && void engine.memory.tick(), 60_000);
 if (resumedRun) engine.log("info", `run "${resumedRun}" is still active`);
 
 function setCfg(next: Config) {
@@ -272,7 +273,7 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["POST", /^\/api\/runs\/stop$/, (_q, res) => {
-    runs.stop();
+    engine.stopRun();
     engine.log("info", "experiment run stopped");
     broadcast("state", state());
     json(res, 200, state());
@@ -298,6 +299,25 @@ const routes: [string, RegExp, Handler][] = [
     else if (scope === "user") engine.killUser({ id: String(id), name: String(name ?? "?").slice(0, 100) }, on);
     else if (on) engine.killChannel(String(id));
     else engine.resumeChannel(String(id));
+    json(res, 200, state());
+  }],
+
+  ["GET", /^\/api\/memory$/, (_q, res) => json(res, 200, engine.memory.list())],
+
+  ["POST", /^\/api\/memory\/(servers|dms)\/(\d+)\/(refresh|edit|forget)$/, async (req, res, [kind, id, what]) => {
+    const { person, key, text } = await readBody(req);
+    const k = kind as MemoryScope["kind"];
+    const who = person ? String(person) : null;
+    if (what === "refresh") await engine.memory.refresh(k, id);
+    else if (what === "forget") engine.memory.forget(k, id, who);
+    else engine.memory.edit(k, id, who, String(key), text === null ? null : String(text));
+    json(res, 200, engine.memory.list());
+  }],
+
+  ["POST", /^\/api\/dont-remember$/, async (req, res) => {
+    const { id, name, on } = await readBody(req);
+    if (typeof on !== "boolean" || !/^\d+$/.test(String(id))) throw new Error("Bad request");
+    engine.dontRemember({ id: String(id), name: String(name ?? "?").slice(0, 100) }, on);
     json(res, 200, state());
   }],
 

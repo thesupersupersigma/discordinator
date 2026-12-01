@@ -20,6 +20,7 @@
 // MOCK_TEXT="hey" → the model always answers that. MOCK_429=1 → Discord rate limits every send.
 // MOCK_STT="text" / MOCK_CAPTION="text" → what the fake speech-to-text / vision model answer; MOCK_STT_FAIL=500 and
 // MOCK_VISION_FAIL=500 → they fail with that status. Tests put real files in globalThis.__files (path → Buffer).
+// MOCK_NOTES='{"server":{"about":"frogs"},"people":{"P1":{"into":"frogs"}}}' → what the summarizer answers.
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 // Running on "this PC": LM Studio (:1234), Ollama (:11434) and whisper.cpp (:8080); every other local port refuses. Tests
 // change that with globalThis.__up. MOCK_OLLAMA_OLD=1 → Ollama only has /api/tags. No real local server is ever contacted.
@@ -31,8 +32,7 @@ import { PROVIDERS } from "../server/providers.ts";
 // Never touch the owner's real keys, config.json or data/ (this runs before server/config.ts loads).
 for (const k of Object.keys(process.env)) if (/_API_KEY$|^DISCORD_TOKEN$/i.test(k)) delete process.env[k];
 process.env.DMCP_CONFIG ??= join(tmpdir(), "dmcp-mock-config.json");
-process.env.DMCP_DATA ??= join(tmpdir(), "dmcp-mock-runs");
-process.env.DMCP_MEDIA ??= join(tmpdir(), "dmcp-mock-media");
+process.env.DMCP_DATA ??= join(tmpdir(), "dmcp-mock-data");
 
 const realFetch = globalThis.fetch;
 const G = globalThis as any;
@@ -52,6 +52,7 @@ const removed: { id: string; channel_id: string }[] = []; // messages the app de
 const typing: number[] = []; // when "is typing…" was sent
 const stt: any[] = []; // speech-to-text requests
 const captions: any[] = []; // requests to the vision model
+const summaries: any[] = []; // requests for server profiles and notes
 const downloads: string[] = [];
 const requests: { url: string; method: string; headers: Record<string, string>; redirect?: string; body: any }[] = []; // to AI providers
 const clouds = Object.values(PROVIDERS).filter((p) => p.group === "cloud").map((p) => p.url);
@@ -66,6 +67,7 @@ const history: any[] = [
   { id: "2", channel_id: GENERAL, author: ME, content: "yo", type: 0 },
   { id: "1", channel_id: GENERAL, author: USERS.bob, content: "anyone here", type: 0 },
 ];
+G.__pins = {}; // channel → pinned messages
 G.__history = history; // tests start over by emptying it
 let nextId = 10;
 let seq = 2;
@@ -103,7 +105,12 @@ globalThis.fetch = (async (input: any, init?: any) => {
       G.__ws?.push({ op: 0, t: "MESSAGE_DELETE", s: ++seq, d: { id, channel_id: chan, guild_id: GUILD } });
       return new Response(null, { status: 204 });
     }
-    if (chan && !["POST", "PATCH"].includes(init?.method)) return j(history.filter((m) => m.channel_id === chan).slice(0, 50));
+    if (chan && p.endsWith("/messages/pins")) return j({ items: (G.__pins[chan] ?? []).map((message: any) => ({ message })), has_more: false });
+    if (chan && !["POST", "PATCH"].includes(init?.method)) {
+      const q = new URL(url).searchParams;
+      const before = q.get("before");
+      return j(history.filter((m) => m.channel_id === chan && (!before || BigInt(m.id) < BigInt(before))).slice(0, Number(q.get("limit") ?? 50)));
+    }
     if (p.endsWith("/typing")) {
       typing.push(Date.now());
       return new Response(null, { status: 204 });
@@ -164,6 +171,12 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (pictures && /caption/i.test(JSON.stringify([body.system, body.messages[0]]).slice(0, 400))) {
       captions.push(body);
       const text = process.env.MOCK_CAPTION ?? "a cat staring at a laptop";
+      return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
+    }
+    if (/You keep short notes/.test(JSON.stringify([body.system, body.messages[0]]))) {
+      summaries.push(body);
+      if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS), init?.signal);
+      const text = process.env.MOCK_NOTES ?? '{"server":{"about":"A server about Roblox games."},"people":{"P1":{"into":"Roblox."}}}';
       return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
     }
     prompts.push(body);
@@ -294,5 +307,5 @@ createServer((req, res) => {
     return;
   }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, patched, removed, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
+  res.end(JSON.stringify({ sent, patched, removed, summaries, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
 }).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord and every AI provider are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));

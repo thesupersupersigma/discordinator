@@ -70,6 +70,14 @@ export const DEFAULTS: Config = {
   visionProvider: "anthropic",
   visionModel: "claude-haiku-5-5",
   visionCapable: {},
+  profiles: false,
+  profilesOff: [],
+  notes: false,
+  dontRemember: [],
+  refreshHours: 3,
+  wipeNotes: false,
+  memProvider: "anthropic",
+  memModel: "claude-haiku-5-5",
 };
 
 const FILE = process.env.DMCP_CONFIG || new URL("../config.json", import.meta.url); // the mock points this at a temp file
@@ -124,7 +132,7 @@ export function loadConfig(): Config {
   cfg.providerKeys = pick(cfg.providerKeys, (_id, v) => !!v);
   cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && cleanUrl(v) === v);
   cfg.providerLabels = pick(cfg.providerLabels, (id) => PROVIDERS[id].group === "custom");
-  for (const k of ["provider", "visionProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
+  for (const k of ["provider", "visionProvider", "memProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
   if (!isProvider(cfg.sttProvider) || !PROVIDERS[cfg.sttProvider].stt) cfg.sttProvider = DEFAULTS.sttProvider;
   env = { discordToken: process.env.DISCORD_TOKEN, keys: envKeys(cfg.sttProvider) };
   return { ...cfg, discordToken: env.discordToken || cfg.discordToken, providerKeys: { ...cfg.providerKeys, ...env.keys } };
@@ -204,6 +212,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
       case "provider":
       case "visionProvider":
+      case "memProvider":
         if (isProvider(v) && !PROVIDERS[v].sttOnly) next[k] = v;
         break;
       case "sttProvider":
@@ -270,7 +279,14 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "pressWindowMin":
         next.pressWindowMin = num(v, 1, 1440, cfg.pressWindowMin);
         break;
+      case "refreshHours":
+        next.refreshHours = num(v, 1, 24, cfg.refreshHours);
+        break;
+      case "profilesOff":
+        if (Array.isArray(v)) next.profilesOff = v.map(String).filter((id) => /^\d+$/.test(id));
+        break;
       case "sttModel":
+      case "memModel":
       case "visionModel":
         if (typeof v === "string") next[k] = v.trim();
         break;
@@ -294,6 +310,9 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "mediaVoice":
       case "mediaStickers":
       case "listenDelay":
+      case "profiles":
+      case "notes":
+      case "wipeNotes":
       case "alertFirst":
       case "detectMinors":
       case "dmsInRuns":
@@ -322,6 +341,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
   // a model belongs to its provider
   if (next.provider !== cfg.provider && patch.model === undefined) next.model = PROVIDERS[next.provider].model ?? "";
   if (next.visionProvider !== cfg.visionProvider && patch.visionModel === undefined) next.visionModel = PROVIDERS[next.visionProvider].model ?? "";
+  if (next.memProvider !== cfg.memProvider && patch.memModel === undefined) next.memModel = PROVIDERS[next.memProvider].model ?? "";
   if (next.sttProvider !== cfg.sttProvider && patch.sttModel === undefined) next.sttModel = PROVIDERS[next.sttProvider].sttModel ?? "";
   return next;
 }

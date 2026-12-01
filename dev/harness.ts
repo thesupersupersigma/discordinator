@@ -6,8 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config, LogEntry } from "../shared/types.ts";
 
-process.env.DMCP_DATA = mkdtempSync(join(tmpdir(), "dmcp-test-runs-")); // before server/runs.ts loads
-process.env.DMCP_MEDIA = mkdtempSync(join(tmpdir(), "dmcp-test-media-"));
+process.env.DMCP_DATA = mkdtempSync(join(tmpdir(), "dmcp-test-data-")); // before server/data.ts loads
 
 export const { DEFAULTS } = await import("../server/config.ts");
 export const { DiscordClient } = await import("../server/discord.ts");
@@ -33,7 +32,7 @@ client.on("edit", (m) => engine.onEdit(m));
 client.on("delete", (channelId, ids) => engine.onDelete(channelId, ids));
 await new Promise<void>((r) => client.on("status", (s) => s === "ready" && r()));
 
-export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; patched: any[]; removed: { id: string; channel_id: string }[]; typing: number[]; promptCount: number; lastPrompt: any; stt: any[]; captions: any[]; downloads: string[]; modelFetches: number; requests: { url: string; method: string; headers: Record<string, string>; redirect?: string; body: any }[] };
+export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; patched: any[]; summaries: any[]; removed: { id: string; channel_id: string }[]; typing: number[]; promptCount: number; lastPrompt: any; stt: any[]; captions: any[]; downloads: string[]; modelFetches: number; requests: { url: string; method: string; headers: Record<string, string>; redirect?: string; body: any }[] };
 export const fire = async (from: string, text: string, how = "mention=1") =>
   ((await (await fetch(`http://127.0.0.1:7999/fire?from=${from}&text=${encodeURIComponent(text)}&${how}`)).json()) as { fired: string }).fired;
 export const edit = (id: string, text: string) => fetch(`http://127.0.0.1:7999/edit?id=${id}&text=${encodeURIComponent(text)}`);
@@ -52,7 +51,7 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   cfg = { ...DEFAULTS, providerKeys: { anthropic: "k" }, sendMode: "auto", cooldownSec: 0, typingSim: false, watched, ...patch };
   logs = [];
   process.env.MOCK_DELAY_MS = "150";
-  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_BODY", "MOCK_SEND_FAIL", "MOCK_PATCH_FAIL", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL"]) delete process.env[k];
+  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_BODY", "MOCK_SEND_FAIL", "MOCK_PATCH_FAIL", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL", "MOCK_NOTES"]) delete process.env[k];
   runs = new RunLog((text) => assert.fail(text));
   engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs, (c) => { cfg = c; });
   engine.batchGapMs = () => 60;

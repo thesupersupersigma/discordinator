@@ -4,15 +4,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Config, MediaUsage } from "../shared/types.ts";
 import { ask, complete, ProviderError, seesPictures, type Picture } from "./ai.ts";
+import { DATA } from "./data.ts";
 import { minorSignal } from "./detectors.ts";
 import type { DMessage } from "./discord.ts";
 import { fileType, frames, probe, wav, type FileType } from "./ffmpeg.ts";
 import { isLocal, missing, PROVIDERS, sttReady, timeoutMs } from "./providers.ts";
 
-const DIR = process.env.DMCP_MEDIA || fileURLToPath(new URL("../data/media-cache/", import.meta.url)); // the mock points this at a temp folder
+const DIR = join(DATA, "media-cache");
 const TMP = join(DIR, "tmp");
 
 export type MediaKind = "image" | "gif" | "video" | "voice" | "audio" | "sticker" | "file";

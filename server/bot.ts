@@ -7,6 +7,7 @@ import { allNames, displayName, type DiscordClient, type DMessage } from "./disc
 import { checkBurst, checkText, maskForLog, parseBlockedWords } from "./filter.ts";
 import { hideAges, inCrisis, minorSignal } from "./detectors.ts";
 import { Echo, isDebug } from "./echo.ts";
+import { Memory } from "./memory.ts";
 import { clock, itemsOf, Media, type MediaItem } from "./media.ts";
 import { EDIT_NOTE, isSkip, parseParts, splitNote } from "./split.ts";
 import { classify, DEFLECT, leaksPrompt, pressing, type Suspect } from "./suspicion.ts";
@@ -147,6 +148,7 @@ export class Engine {
   private alerts = new Map<string, Alert>();
   media: Media;
   echo: Echo;
+  memory: Memory;
   private here = new AsyncLocalStorage<string>(); // the channel that what's going on is about, for the debug echo
   private runs: RunLog;
   private setCfg: (c: Config) => void;
@@ -162,6 +164,7 @@ export class Engine {
     this.getDc = getDc;
     this.emit = emit;
     this.echo = new Echo(getCfg, getDc, (text) => this.log("error", text, { quiet: true }));
+    this.memory = new Memory({ getCfg, getDc, text: (m) => this.text(m), log: (level, text) => this.log(level, text), onMinor: (m) => this.minor(m.author, m.member), dmsOff: () => this.runs.active && !this.getCfg().dmsInRuns });
   }
 
   get running() {
@@ -236,9 +239,31 @@ export class Engine {
     const cfg = this.getCfg();
     const rest = cfg.killedUsers.filter((u) => u.id !== user.id);
     this.setCfg({ ...cfg, killedUsers: on ? [...rest, user] : rest });
+    if (on) this.memory.forgetPerson(user);
     if (on) for (const [id, q] of this.queue) this.queue.set(id, q.filter((m) => m.author.id !== user.id));
     this.runs.event(on ? "pause" : "resume", null, { scope: "user", reason: "kill", userId: user.id, names: [user.name] });
     this.log(on ? "warn" : "info", on ? `■ the AI won't answer ${user.name} anymore` : `the AI may answer ${user.name} again`);
+  }
+
+  /** The don't-remember list: no notes on them, and what there was is deleted. */
+  dontRemember(user: Person, on: boolean, names: string[] = [], hush = false) {
+    const cfg = this.getCfg();
+    const rest = cfg.dontRemember.filter((u) => u.id !== user.id);
+    this.setCfg({ ...cfg, dontRemember: on ? [...rest, user] : rest });
+    if (on) this.memory.forgetPerson(user, names);
+    this.log("info", on ? `no notes on ${user.name} anymore` : `${user.name} may have a note again`, { hush });
+  }
+
+  /** Whoever says they're under 18 gets no notes, whether or not that's alerted. */
+  private minor(author: DMessage["author"], member?: DMessage["member"]) {
+    if (!this.getCfg().dontRemember.some((u) => u.id === author.id)) this.dontRemember({ id: author.id, name: displayName(author) }, true, allNames(author, member), true);
+  }
+
+  stopRun() {
+    this.runs.stop();
+    if (!this.getCfg().wipeNotes) return;
+    this.memory.forgetEveryone();
+    this.log("info", "run over: deleted the notes on everyone");
   }
 
   private stopChannel(channelId: string, why: StopReason) {
@@ -341,6 +366,7 @@ export class Engine {
       this.mediaEvent(w, m, item, { ok: !r.error, durationSec: r.sec, bytes: r.bytes, ms: r.ms, usedModel: r.provider, content: minor ? "[hidden: says they're under 18]" : r.text });
       this.pushLive();
       const me = this.getDc()?.user; // null: disconnected meanwhile
+      if (minor && me && m.author.id !== me.id) this.minor(m.author, m.member);
       if (!answered || !r.text || !me || m.author.id === me.id) return;
       if (minor && this.getCfg().detectMinors) this.guardrail("minor", w, m, `${who} says they're under 18`, false);
       this.trackSuspicion(w, m, true, r.text, !spoken); // a caption that happens to say "robot" isn't someone asking
@@ -477,6 +503,7 @@ export class Engine {
       mentions: (m.mentions ?? []).map((u) => ({ userId: u.id, names: allNames(u, u.member) })),
       replyTo: m.referenced_message ? { messageId: m.referenced_message.id, userId: m.referenced_message.author.id, names: allNames(m.referenced_message.author) } : null,
     });
+    if (minor) this.minor(m.author, m.member);
     if (minor && cfg.detectMinors) this.guardrail("minor", w, m, `${displayName(m.author)} says they're under 18`, false);
     this.trackSuspicion(w, m, mentioned || isDM || afterMe);
     this.pushLive();
@@ -607,6 +634,7 @@ export class Engine {
     this.log("in", `${channelLabel(w)} — ${who} edited: ${text || "(empty)"}`);
     const minor = minorSignal(text);
     this.runs.event("message_in_edit", w.id, { messageId: m.id, authorId: old.author.id, names: allNames(old.author, old.member), content: minor ? "[hidden: says they're under 18]" : text });
+    if (minor) this.minor(old.author, old.member);
     if (minor && !minorSignal(before) && this.getCfg().detectMinors) this.guardrail("minor", w, old, `${who} says they're under 18`, false);
     const names = allNames(me);
     const aimed = !old.guild_id || old.referenced_message?.author?.id === me.id || (old.mentions ?? []).some((u) => u.id === me.id);
@@ -758,7 +786,7 @@ export class Engine {
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
-        const system = fill(prompt) + guard + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
+        const system = fill(prompt) + guard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
           return complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });

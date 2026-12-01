@@ -5,15 +5,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Config, EventType, LiveRun, PublicConfig, RunInfo, RunSummary, SuspicionLevel, TimelineItem } from "../shared/types.ts";
 import { publicConfig, SECRET_KEYS } from "./config.ts";
+import { DATA } from "./data.ts";
 
-const DIR = process.env.DMCP_DATA || fileURLToPath(new URL("../data/runs/", import.meta.url)); // the mock points this at a temp folder
+const DIR = join(DATA, "runs");
 
 export interface RunFile extends RunInfo {
   account: { id: string; names: string[] };
-  config: Omit<PublicConfig, "has">;
+  config: Omit<PublicConfig, "has" | "dontRemember">;
   salt: string;
 }
 
@@ -119,7 +119,7 @@ export function listRuns(): RunInfo[] {
 
 // config_change records plain values; secrets, prompts and free text are logged as just "changed".
 const TEXT_KEYS = ["systemPrompt", "blockedWords", "suspicionKeywords"];
-const KILL_KEYS = ["killAll", "stoppedChannels", "killedUsers"]; // these log pause/resume events instead
+const KILL_KEYS = ["killAll", "stoppedChannels", "killedUsers", "dontRemember"]; // the first three log pause/resume events instead; who isn't remembered isn't kept in a run
 
 export class RunLog {
   private run: RunFile | null = null;
@@ -155,7 +155,7 @@ export class RunLog {
     if (this.run) throw new Error(`"${this.run.name}" is still running, stop it first`);
     if (!name.trim()) throw new Error("Give the run a name");
     const startedAt = Date.now();
-    const { has: _has, ...config } = publicConfig(cfg);
+    const { has: _has, dontRemember: _who, ...config } = publicConfig(cfg);
     const id = `run-${new Date(startedAt).toISOString().replace(/\D/g, "")}`; // no name in it: ids end up in exports
     const run: RunFile = { id, name: name.trim().slice(0, 100), notes: notes.trim().slice(0, 5000), startedAt, endedAt: null, account, config, salt: randomBytes(16).toString("hex") };
     mkdirSync(join(runDir(id), "prompts"), { recursive: true });

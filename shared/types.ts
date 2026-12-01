@@ -138,6 +138,14 @@ export interface Config {
   sttModel: string;
   visionProvider: ProviderId; // describes pictures for models that can't see them
   visionModel: string;
+  profiles: boolean; // keep a profile of each watched server
+  profilesOff: string[]; // servers whose profile the AI doesn't get
+  notes: boolean; // keep notes on the people active in watched channels
+  dontRemember: Person[]; // no notes on these people
+  refreshHours: number;
+  wipeNotes: boolean; // delete all notes on people when a run ends
+  memProvider: ProviderId; // writes the profiles and notes
+  memModel: string;
   visionCapable: Record<string, boolean>; // "<provider>:<model>" → send it the pictures themselves; unset = guessed from the id
 }
 
@@ -174,6 +182,28 @@ export interface LocalServer {
   providers: ProviderId[]; // whose preset port it is
   models: string[];
   locked: boolean; // wants a key
+}
+
+/** What's remembered about a person. */
+export interface Note {
+  id: string;
+  name: string;
+  auto: Record<string, string>; // section → what the model wrote
+  hand: Record<string, string>; // …and what the owner wrote, which wins
+}
+
+/** A server's profile and the notes on people there; for a DM, only the notes. */
+export interface MemoryScope extends Note {
+  kind: "servers" | "dms";
+  hours: number[];
+  updatedAt: number; // 0 = never
+  people: Note[];
+}
+
+/** What a delete got rid of. */
+export interface Deleted {
+  files: number;
+  bytes: number;
 }
 
 /** One message of a reply. */

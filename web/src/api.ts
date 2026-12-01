@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LocalServer, LogEntry, Part, ProviderId, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
+import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LocalServer, LogEntry, MemoryScope, Part, Person, ProviderId, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
@@ -34,6 +34,11 @@ export const api = {
   runSummary: (id: string) => call<RunSummary>(`/api/runs/${id}/summary`),
   exportRun: (id: string, withText: boolean) => call<{ dir: string }>(`/api/runs/${id}/export`, { withText }),
   models: (of: ProviderId, stt: boolean, refresh: boolean) => call<string[]>(`/api/models?of=${of}${stt ? "&stt=1" : ""}${refresh ? "&refresh=1" : ""}`),
+  memory: () => call<MemoryScope[]>("/api/memory"),
+  refreshMemory: (s: MemoryScope) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/refresh`, {}),
+  editMemory: (s: MemoryScope, person: string | null, key: string, text: string | null) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/edit`, { person, key, text }),
+  forget: (s: MemoryScope, person: string | null) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/forget`, { person }),
+  dontRemember: (u: Person, on: boolean) => call<AppState>("/api/dont-remember", { ...u, on }),
   scanLocal: () => call<LocalServer[]>("/api/scan-local", {}),
   testAi: () => call<{ text: string }>("/api/test-ai", {}),
 };

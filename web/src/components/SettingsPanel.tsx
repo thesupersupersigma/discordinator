@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { AppState, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { DebugCard } from "./DebugCard.tsx";
+import { MemoryCard } from "./MemoryCard.tsx";
 import { MediaCard } from "./MediaCard.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { LocalScan, ProviderPicker, ProviderSetup, SavedKeys } from "./Providers.tsx";
@@ -97,6 +98,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
       </Card>
 
       <MediaCard state={state} set={set} keyRev={keyRev} />
+
+      <MemoryCard state={state} onState={onState} set={set} keyRev={keyRev} />
 
       <Card title="Alerts" icon={<Siren size={18} />} delay={0.14}>
         <Switch checked={c.detectMinors} onChange={(v) => set({ detectMinors: v })} label="Someone says they're under 18" hint="Alerts you, blocks nothing. Their age is never saved." />

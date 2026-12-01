@@ -147,8 +147,9 @@ export class DiscordClient extends EventEmitter {
   guildChannels = (guildId: string) => this.rest<DChannel[]>("GET", `/guilds/${guildId}/channels`);
   dms = () => this.rest<DChannel[]>("GET", "/users/@me/channels");
   channel = (id: string) => this.rest<DChannel>("GET", `/channels/${id}`);
-  messages = (channelId: string, limit: number) =>
-    this.rest<DMessage[]>("GET", `/channels/${channelId}/messages?limit=${Math.min(100, Math.max(1, limit))}`);
+  messages = (channelId: string, limit: number, before?: string) =>
+    this.rest<DMessage[]>("GET", `/channels/${channelId}/messages?limit=${Math.min(100, Math.max(1, limit))}${before ? `&before=${before}` : ""}`);
+  pins = async (channelId: string) => (await this.rest<{ items?: { message: DMessage }[] }>("GET", `/channels/${channelId}/messages/pins`)).items?.map((i) => i.message) ?? [];
   typing = (channelId: string) => this.rest<void>("POST", `/channels/${channelId}/typing`);
 
   send(channelId: string, content: string, replyTo?: { messageId: string; guildId: string | null }, maySend?: () => boolean) {

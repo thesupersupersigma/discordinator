@@ -23,8 +23,9 @@ const during = async (f: () => Promise<unknown>) => {
   return { stt: b.stt.slice(a.stt.length), captions: b.captions.slice(a.captions.length), downloads: b.downloads.slice(a.downloads.length), prompts: b.promptCount - a.promptCount, last: JSON.stringify(b.lastPrompt) };
 };
 const say = (n = 1) => until(`${n} sends`, () => outs().length === n);
-const cacheFiles = () => readdirSync(process.env.DMCP_MEDIA!).filter((f) => /^[0-9a-f]{32}\.json$/.test(f));
-const onDisk = () => cacheFiles().map((f) => readFileSync(join(process.env.DMCP_MEDIA!, f), "utf8")).join();
+const CACHE = join(process.env.DMCP_DATA!, "media-cache");
+const cacheFiles = () => readdirSync(CACHE).filter((f) => /^[0-9a-f]{32}\.json$/.test(f));
+const onDisk = () => cacheFiles().map((f) => readFileSync(join(CACHE, f), "utf8")).join();
 
 process.stdout.write("\nvoice\n");
 
@@ -49,7 +50,7 @@ await test("a voice message is transcribed on arrival and reaches the model, the
 await test("cache: a second use and a restart cost nothing", { ...STT }, async () => {
   await fire("bob", "", "mention=1&voice=3");
   await say();
-  assert.equal(readdirSync(join(process.env.DMCP_MEDIA!, "tmp")).length, 0, "no media is left behind");
+  assert.equal(readdirSync(join(CACHE, "tmp")).length, 0, "no media is left behind");
   const d = await during(async () => {
     await fire("alice", "what did he say");
     await say(2);
@@ -355,7 +356,7 @@ else {
     assert.equal(video.messages[0].content.filter((b: any) => b.type === "image").length, 4);
     assert.deepEqual(d.stt.map((s) => s.name), ["audio.wav"]);
     assert.ok(d.last.includes('[video 0:03: frames show a cat staring at a laptop; audio: \\"yo watch this\\"]'), d.last);
-    assert.equal(readdirSync(join(process.env.DMCP_MEDIA!, "tmp")).length, 0);
+    assert.equal(readdirSync(join(CACHE, "tmp")).length, 0);
   });
 
   await test("ffmpeg: a silent video needs no speech-to-text; a longer one than allowed is skipped", { ...TEXT_MODEL, ...STT, trigger: "manual", mediaCap: 1 }, async () => {
