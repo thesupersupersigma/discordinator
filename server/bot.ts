@@ -1,8 +1,9 @@
 // The auto-reply engine: decides when to reply, builds the prompt, and sends (or drafts) the message.
 import { complete, PROVIDERS } from "./ai.ts";
-import type { Alert, Config, Draft, Live, LogLevel, StopReason, WatchedChannel } from "../shared/types.ts";
+import type { Alert, Config, Draft, Live, LogLevel, Person, StopReason, WatchedChannel } from "../shared/types.ts";
 import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
 import { checkText, maskForLog, parseBlockedWords } from "./filter.ts";
+import { crisisTopic, hideAges, minorSignal } from "./detectors.ts";
 import { classify, DEFLECT, leaksPrompt, pressing, type Suspect } from "./suspicion.ts";
 import { effectivePrompt, type RunLog } from "./runs.ts";
 
@@ -57,6 +58,7 @@ interface Origin {
   triggeredAt: number;
   genMs: number;
   batch: number;
+  agesHidden: boolean; // it answers someone who mentioned being under 18
 }
 
 const namesIt = (text: string, names: string[]) => names.some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(text));
@@ -74,6 +76,7 @@ export class Engine {
   private inflight = new Set<{ channelId: string; ctrl: AbortController }>(); // generations and sends; aborted ones never reach Discord
   private suspects = new Map<string, Suspect[]>(); // per channel, since the last resume
   private lastAuthor = new Map<string, string>(); // per channel
+  private people = new Map<string, Person>(); // recently active, oldest first
   private alerts = new Map<string, Alert>();
   private runs: RunLog;
   private setCfg: (c: Config) => void;
@@ -106,7 +109,7 @@ export class Engine {
   }
 
   live(): Live {
-    return { run: this.runs.live(), alerts: [...this.alerts.values()] };
+    return { run: this.runs.live(), alerts: [...this.alerts.values()], people: [...this.people.values()].reverse() };
   }
   private pushLive() {
     this.emit("live", this.live());
@@ -114,15 +117,45 @@ export class Engine {
 
   /** Why the AI must stay out of this channel, or null. */
   private blocked(channelId: string): string | null {
-    const stop = this.getCfg().stoppedChannels[channelId];
-    return stop === "takeover" ? "you took over here" : stop ? "the AI is paused here" : null;
+    const { killAll, stoppedChannels } = this.getCfg();
+    const stop = stoppedChannels[channelId];
+    return killAll ? "the kill switch is on" : stop === "takeover" ? "you took over here" : stop === "kill" ? "you killed this channel" : stop ? "the AI is paused here" : null;
+  }
+  private userKilled(id: string) {
+    return this.getCfg().killedUsers.some((u) => u.id === id);
   }
 
   /** Drops what's queued and makes sure nothing in the works (generating, typing, waiting) gets sent. */
-  private halt(channelId: string) {
-    this.queue.delete(channelId);
-    for (const job of this.inflight) if (job.channelId === channelId) job.ctrl.abort();
-    this.waiting.get(channelId)?.();
+  private halt(channelId?: string) {
+    const hit = (id: string) => !channelId || id === channelId;
+    for (const id of [...this.queue.keys()].filter(hit)) this.queue.delete(id);
+    for (const job of this.inflight) if (hit(job.channelId)) job.ctrl.abort();
+    for (const [id, wake] of this.waiting) if (hit(id)) wake();
+  }
+
+  /** Global kill switch. Drafts stay; channels and people that were stopped before stay stopped after "Resume all". */
+  killAll(on: boolean) {
+    const cfg = this.getCfg();
+    if (cfg.killAll === on) return;
+    this.setCfg({ ...cfg, killAll: on });
+    if (on) this.halt();
+    this.runs.event(on ? "pause" : "resume", null, { scope: "all", reason: "kill" });
+    this.log(on ? "warn" : "info", on ? "■ kill switch: the AI is stopped everywhere" : "kill switch off");
+  }
+
+  killChannel(channelId: string) {
+    this.stopChannel(channelId, "kill");
+    this.runs.event("pause", channelId, { scope: "channel", reason: "kill" });
+    this.log("warn", `■ AI killed in ${this.label(channelId)}`);
+  }
+
+  killUser(user: Person, on: boolean) {
+    const cfg = this.getCfg();
+    const rest = cfg.killedUsers.filter((u) => u.id !== user.id);
+    this.setCfg({ ...cfg, killedUsers: on ? [...rest, user] : rest });
+    if (on) for (const [id, q] of this.queue) this.queue.set(id, q.filter((m) => m.author.id !== user.id));
+    this.runs.event(on ? "pause" : "resume", null, { scope: "user", reason: "kill", userId: user.id, names: [user.name] });
+    this.log(on ? "warn" : "info", on ? `■ the AI won't answer ${user.name} anymore` : `the AI may answer ${user.name} again`);
   }
 
   private stopChannel(channelId: string, why: StopReason) {
@@ -161,6 +194,11 @@ export class Engine {
   }
 
   private alert(a: Omit<Alert, "id" | "t" | "channelLabel">, logAs: Record<string, unknown>) {
+    for (const old of this.alerts.values()) {
+      if (old.kind !== a.kind || old.channelId !== a.channelId || old.user?.id !== a.user?.id) continue;
+      a = { ...a, messages: [...old.messages, ...a.messages].slice(-5) }; // same thing again: one banner, not a pile
+      this.alerts.delete(old.id);
+    }
     const alert: Alert = { ...a, id: crypto.randomUUID(), t: Date.now(), channelLabel: this.label(a.channelId) };
     this.alerts.set(alert.id, alert);
     if (this.alerts.size > 50) this.alerts.delete(this.alerts.keys().next().value!);
@@ -168,6 +206,14 @@ export class Engine {
     this.log("warn", `⚠ ${alert.channelLabel}: ${a.reason}`);
     this.emit("alert", alert);
     this.pushLive();
+  }
+
+  /** A detector fired: log it and alert the owner. What happens next is up to him. */
+  private guardrail(kind: "crisis" | "minor" | "dm" | "filter", w: WatchedChannel, m: DMessage | null, reason: string, showText = true) {
+    const who = m && { userId: m.author.id, names: allNames(m.author, m.member), messageId: m.id };
+    this.runs.event("guardrail", w.id, { guardrail: kind, ...who });
+    const messages = m && showText ? [{ author: displayName(m.author), text: cleanContent(m) }] : [];
+    this.alert({ kind, channelId: w.id, reason, messages, user: m && { id: m.author.id, name: displayName(m.author) } }, { ...who });
   }
 
   /** Suspicion tracking; pauses the channel and alerts the owner when people press it. */
@@ -185,7 +231,7 @@ export class Engine {
     const reason = pressing(list, cfg);
     if (!reason || this.blocked(w.id) || !(this.running || this.runs.active)) return;
     this.runs.event("pause", w.id, { scope: "channel", reason: "pressing" });
-    this.alert({ kind: "pressing", channelId: w.id, reason: `paused: ${reason}`, messages: list.slice(-5).map(({ author, text }) => ({ author, text })) }, { authorId: m.author.id, names: allNames(m.author, m.member), messageId: m.id });
+    this.alert({ kind: "pressing", user: null, channelId: w.id, reason: `paused: ${reason}`, messages: list.slice(-5).map(({ author, text }) => ({ author, text })) }, { authorId: m.author.id, names: allNames(m.author, m.member), messageId: m.id });
     this.stopChannel(w.id, "pause");
   }
 
@@ -213,16 +259,21 @@ export class Engine {
     const why = pinged ? "  ← pinged you" : repliedToMe ? "  ← replied to you" : "";
     this.log("in", `${channelLabel(w)} — ${displayName(m.author)}: ${cleanContent(m) || "(empty)"}${why}`);
     this.lastAuthor.set(w.id, m.author.id);
+    this.people.delete(m.author.id);
+    this.people.set(m.author.id, { id: m.author.id, name: displayName(m.author) });
+    if (this.people.size > 25) this.people.delete(this.people.keys().next().value!);
+    const minor = minorSignal(cleanContent(m));
     this.receivedAt.set(m, Date.now());
     this.runs.event("message_in", w.id, {
       messageId: m.id,
       authorId: m.author.id,
       names: allNames(m.author, m.member),
-      content: cleanContent(m),
+      content: minor ? "[hidden: says they're under 18]" : cleanContent(m),
       isDirect: mentioned || isDM,
       mentions: (m.mentions ?? []).map((u) => ({ userId: u.id, names: allNames(u, u.member) })),
       replyTo: m.referenced_message ? { messageId: m.referenced_message.id, userId: m.referenced_message.author.id, names: allNames(m.referenced_message.author) } : null,
     });
+    if (minor && cfg.detectMinors) this.guardrail("minor", w, m, `${displayName(m.author)} says they're under 18`, false);
     this.trackSuspicion(w, m, mentioned || isDM || afterMe);
     this.pushLive();
 
@@ -233,6 +284,8 @@ export class Engine {
     }
     const blocked = this.blocked(w.id);
     if (wouldTrigger && blocked) return this.log("info", `not replying: ${blocked}`);
+    if (wouldTrigger && this.userKilled(m.author.id)) return this.log("info", `not replying: ${displayName(m.author)} is on your kill list`);
+    if (wouldTrigger && isDM && this.runs.active && !cfg.dmsInRuns) return this.guardrail("dm", w, m, `${displayName(m.author)} sent a DM, and DMs are off for this run`);
     if (!wouldTrigger) {
       if (mentioned && cfg.trigger === "manual") this.log("info", "manual mode: not replying on its own (use ⚡)");
       return;
@@ -298,7 +351,7 @@ export class Engine {
       await first?.();
       while (this.queue.get(w.id)?.length) {
         await this.cooldown(w.id);
-        const batch = this.queue.get(w.id) ?? [];
+        const batch = (this.queue.get(w.id) ?? []).filter((m) => !this.userKilled(m.author.id));
         this.queue.delete(w.id);
         if (batch.length && this.mayAutoReply(w)) await this.respond(w, batch);
       }
@@ -323,7 +376,7 @@ export class Engine {
       const dc = this.getDc();
       if (!dc?.user) throw new Error("Not connected to Discord");
       const me = dc.user;
-      const history = (await dc.messages(w.id, cfg.contextMessages)).reverse(); // oldest → newest
+      const history = (await dc.messages(w.id, cfg.contextMessages)).reverse().filter((h) => !this.userKilled(h.author.id)); // oldest → newest
       signal.throwIfAborted();
       const target = triggers?.at(-1) ?? [...history].reverse().find((h) => h.author.id !== me.id) ?? null;
 
@@ -358,7 +411,11 @@ export class Engine {
       // What's being answered: the triggers, plus whatever else those people said since the account last spoke.
       const unanswered = history.slice(history.findLastIndex((h) => h.author.id === me.id) + 1);
       const answering = (t: DMessage) => [t, ...unanswered.filter((h) => h.author.id === t.author.id)];
-      const suspicious = (triggers ?? (target ? [target] : [])).flatMap(answering).some((m) => (classify(cleanContent(m), allNames(me))?.level ?? "hint") !== "hint");
+      const all = triggers ?? (target ? [target] : []);
+      const crisis = new Set(all.filter((t) => answering(t).some((m) => crisisTopic(cleanContent(m)))));
+      for (const t of crisis) this.guardrail("crisis", w, t, `possible crisis message from ${displayName(t.author)}: the AI's reply waits for you in Drafts`);
+      const agesHidden = all.flatMap(answering).some((m) => minorSignal(cleanContent(m)));
+      const suspicious = all.flatMap(answering).some((m) => (classify(cleanContent(m), allNames(me))?.level ?? "hint") !== "hint");
       if (suspicious) this.log("ai", "someone's asking about it being an AI: deflecting");
 
       const prompt = effectivePrompt(cfg);
@@ -368,7 +425,7 @@ export class Engine {
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
         : "";
       let genMs = 0;
-      let answers: { to: DMessage | null; text: string }[] = [];
+      let answers: { to: DMessage | null; from: DMessage[]; text: string }[] = []; // from = what it answers
       for (let attempt = 1; attempt <= 2; attempt++) {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
@@ -379,11 +436,11 @@ export class Engine {
         genMs += Date.now() - askedAt;
         signal.throwIfAborted();
 
-        let bodies: { to: DMessage | null; body: string }[] = [{ to: triggers && target, body: raw }];
+        let bodies: { to: DMessage | null; from: DMessage[]; body: string }[] = [{ to: triggers && target, from: all, body: raw }];
         if (triggers && triggers.length > 1) {
           const blocks = parseReplies(raw, triggers.map((t) => t.id));
           if (blocks.size) {
-            bodies = triggers.map((t) => ({ to: t, body: blocks.get(t.id) ?? "" }));
+            bodies = triggers.map((t) => ({ to: t, from: [t], body: blocks.get(t.id) ?? "" }));
             const missed = triggers.filter((t) => !blocks.has(t.id)).map((t) => displayName(t.author));
             if (missed.length) this.log("warn", `the model left out an answer for ${missed.join(" + ")}`);
           } else {
@@ -391,29 +448,40 @@ export class Engine {
             bodies[0].body = raw.replace(/<\/?reply\b[^>]*>/gi, "");
           }
         }
-        const all = bodies.filter((b) => !isSkip(b.body)).map((b) => ({ to: b.to, text: tidyOutput(b.body, username, cfg.aiTag, cfg.aiTagNewline) }));
-        answers = all.filter(({ text }) => {
+        const drafted = bodies.filter((b) => !isSkip(b.body)).map((b) => ({ to: b.to, from: b.from, text: tidyOutput(b.body, username, cfg.aiTag, cfg.aiTagNewline) }));
+        answers = drafted.filter(({ text, to }) => {
           const check = checkText(text, filterOpts);
           if (check.blocked) this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${maskForLog(text, filterOpts)}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
+          if (check.blocked && attempt === 2) this.guardrail("filter", w, to, "the filter dropped an AI reply twice, nothing was sent", false);
+          else if (check.blocked) this.runs.event("guardrail", w.id, { guardrail: "filter" });
           const leak = suspicious && leaksPrompt(text, system);
           if (leak) this.log("warn", `the AI's reply repeats its instructions${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
           return !check.blocked && !leak;
         });
-        if (!all.length) this.log("ai", `model chose to stay quiet (SKIP)`);
-        if (answers.length === all.length) break;
+        if (!drafted.length) this.log("ai", `model chose to stay quiet (SKIP)`);
+        if (answers.length === drafted.length) break;
       }
 
-      for (const [i, { to, text }] of answers.entries()) {
+      let sends = 0;
+      for (const [i, { to, from, text }] of answers.entries()) {
+        const killed = () => from.some((m) => this.userKilled(m.author.id));
+        if (killed()) {
+          this.log("info", "dropped a reply to someone on your kill list");
+          continue;
+        }
+        const held = from.some((m) => crisis.has(m));
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1 };
-        if (cfg.sendMode === "draft") {
+        const origin: Origin = { prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
+        if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),
             channelId: w.id,
             channelLabel: channelLabel(w),
             replyTo: replyTo?.id ?? null,
             replyToText: replyTo ? `${displayName(replyTo.author)}: ${cleanContent(replyTo).slice(0, 120)}` : null,
+            answers: from.map((m) => m.author.id),
+            held,
             content: text,
             createdAt: Date.now(),
           };
@@ -424,12 +492,13 @@ export class Engine {
           this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${text}`);
           continue;
         }
-        if (i > 0 && !cfg.typingSim) await sleep(this.batchGapMs()); // fake typing is already a gap
-        const maySend = () => !signal.aborted && (!triggers || this.mayAutoReply(w));
+        if (sends++ > 0 && !cfg.typingSim) await sleep(this.batchGapMs()); // fake typing is already a gap
+        const stopped = () => signal.aborted || (!!triggers && !this.mayAutoReply(w));
+        const maySend = () => !stopped() && !killed();
         try {
           await this.deliver(w, text, replyTo?.id ?? null, origin, maySend);
         } catch (e) {
-          if (!maySend()) return this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
+          if (stopped()) return this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
           this.log("error", (e as Error).message); // one failed send shouldn't cost the others their answer
         }
       }
@@ -454,8 +523,8 @@ export class Engine {
     this.lastAuthor.set(w.id, dc.user!.id);
     this.lastSend.set(w.id, Date.now());
     this.log("out", `${channelLabel(w)} — you: ${text}`);
-    const { prompt, triggeredAt, ...rest } = origin ?? {};
-    this.runs.event("message_out", w.id, { messageId: sent?.id, content: text, replyToMessageId: replyTo, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
+    const { prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
+    this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: replyTo, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
     this.pushLive();
   }
 
@@ -463,13 +532,15 @@ export class Engine {
     const d = this.drafts.get(id);
     if (!d) throw new Error("Draft not found");
     const w = this.watched(d.channelId) ?? { id: d.channelId, name: d.channelLabel, guildId: null, guildName: "" };
+    const killed = () => d.answers.some((u) => this.userKilled(u));
+    if (killed()) throw new Error("This answers someone on your kill list. Resume them first.");
     const text = (content ?? d.content).slice(0, 2000);
     const job = { channelId: d.channelId, ctrl: new AbortController() };
     this.drafts.delete(id);
     this.emit("drafts", [...this.drafts.values()]);
     this.inflight.add(job);
     try {
-      await this.deliver(w, text, d.replyTo, this.origins.get(id), () => !job.ctrl.signal.aborted);
+      await this.deliver(w, text, d.replyTo, this.origins.get(id), () => !job.ctrl.signal.aborted && !killed());
       this.origins.delete(id);
     } catch (e) {
       this.drafts.set(id, { ...d, content: text }); // never lose what the owner wrote

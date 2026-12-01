@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cfg, DEFAULTS, engine, fire, GENERAL, logged, mock, outs, ref, RunLog, runs, sleep, test, until } from "./harness.ts";
+import { cfg, DEFAULTS, DM, engine, fire, GENERAL, MEMES, logged, mock, outs, ref, RunLog, runs, sleep, test, until } from "./harness.ts";
+const { applyPatch } = await import("../server/config.ts");
 const { listRuns, promptHash, readEvents, readRun, runDir, tallyRun } = await import("../server/runs.ts");
 const { classify, DEFLECT, leaksPrompt, pressing } = await import("../server/suspicion.ts");
+const { crisisTopic, hideAges, minorSignal } = await import("../server/detectors.ts");
 
 const ME = { id: "111111111111111111", names: ["Super", "thesupersupersigma"] };
 const start = (name = "test run") => {
@@ -247,6 +249,276 @@ await test("thresholds are settings", { pressRepeat: 3, pressPeople: 5 }, async 
   assert.deepEqual(cfg.stoppedChannels, {});
   await fire("bob", "prove ur human");
   assert.equal(cfg.stoppedChannels[GENERAL], "pause");
+});
+
+process.stdout.write("\nkill switches\n");
+
+const BOB = { id: "222222222222222222", name: "Bob" };
+const scopes = (id: string) => readEvents(id).filter((e) => e.type === "pause" || e.type === "resume").map((e) => [e.type, e.scope, e.reason, e.channelId]);
+
+await test("global kill: queue, generation in flight and typing are all dropped, everywhere, until resume all", { cooldownSec: 0.3 }, async (t) => {
+  const id = start();
+  await fire("bob", "one");
+  await fire("alice", "two", "mention=1&channel=memes");
+  await fire("carl", "queued");
+  await sleep(50);
+  engine.killAll(true);
+  await sleep(700);
+  await fire("bob", "still there?");
+  await assert.rejects(engine.replyNow(MEMES), /kill switch/);
+  await sleep(300);
+  assert.equal((await t.sent()).length, 0);
+  assert.equal(await t.prompts(), 2, "nothing new is generated");
+  engine.killAll(false);
+  await sleep(500);
+  assert.equal((await t.sent()).length, 0, "nothing from before comes back");
+  await fire("bob", "hello");
+  await until("1 send", () => outs().length === 1);
+  assert.deepEqual(scopes(id), [["pause", "all", "kill", null], ["resume", "all", "kill", null]]);
+});
+
+await test("kill then instant resume still never sends what was in flight", {}, async (t) => {
+  await fire("bob", "one");
+  await sleep(50);
+  engine.killAll(true);
+  engine.killAll(false);
+  await sleep(400);
+  assert.equal((await t.sent()).length, 0);
+});
+
+await test("kill during fake typing, between batch sends and during a rate-limit wait", { typingSim: true }, async (t) => {
+  await fire("bob", "one");
+  await sleep(500); // typing
+  engine.killAll(true);
+  await sleep(2000);
+  assert.equal((await t.sent()).length, 0);
+  engine.killAll(false);
+
+  cfg.typingSim = false;
+  process.env.MOCK_429 = "1";
+  await fire("bob", "two");
+  await sleep(350); // waiting out the rate limit
+  engine.killAll(true);
+  delete process.env.MOCK_429;
+  await sleep(600);
+  assert.equal((await t.sent()).length, 0);
+  engine.killAll(false);
+
+  engine.batchGapMs = () => 500;
+  await fire("bob", "three");
+  await fire("alice", "four");
+  await fire("carl", "five");
+  await until("first of the batch", () => outs().length === 2);
+  engine.killAll(true);
+  await sleep(700);
+  assert.equal((await t.sent()).length, 2);
+});
+
+await test("channel kill stops that channel only", {}, async (t) => {
+  const id = start();
+  await fire("bob", "one");
+  await sleep(50);
+  engine.killChannel(GENERAL);
+  const b = await fire("alice", "two", "mention=1&channel=memes");
+  await until("memes answers", () => outs().length === 1);
+  await sleep(200);
+  await fire("bob", "three");
+  await sleep(300);
+  assert.deepEqual((await t.sent()).map(ref), [b]);
+  engine.resumeChannel(GENERAL);
+  await fire("bob", "four");
+  await until("answers again", () => outs().length === 2);
+  assert.deepEqual(scopes(id), [["pause", "channel", "kill", GENERAL], ["resume", "channel", undefined, GENERAL]]);
+});
+
+await test("user kill: in flight, queued and later messages, and they vanish from the prompt", {}, async (t) => {
+  const id = start();
+  await fire("bob", "one");
+  await sleep(50);
+  engine.killUser(BOB, true);
+  await fire("bob", "SECRETWORD");
+  const b = await fire("alice", "two");
+  await until("alice gets hers", () => outs().length === 1);
+  await sleep(300);
+  assert.deepEqual((await t.sent()).map(ref), [b]);
+  const asked = (await mock()).lastPrompt.messages[0].content;
+  assert.ok(!asked.includes("SECRETWORD") && !asked.includes("[Bob]"), "nothing they say is answered indirectly");
+  engine.killUser(BOB, false);
+  await fire("bob", "three");
+  await until("answers again", () => outs().length === 2);
+  assert.deepEqual(scopes(id), [["pause", "user", "kill", null], ["resume", "user", "kill", null]]);
+});
+
+await test("user kill mid-batch: the others still get theirs; a combined answer is dropped", {}, async (t) => {
+  await fire("carl", "zero");
+  await fire("bob", "one");
+  const b = await fire("alice", "two");
+  await until("batch is generating", () => logged("answering Bob + Alice together"));
+  engine.killUser(BOB, true);
+  await until("2 sends", () => outs().length === 2);
+  assert.deepEqual((await t.sent()).map(ref).slice(1), [b]);
+  engine.killUser(BOB, false);
+  process.env.MOCK_BAD_FORMAT = "1";
+  await fire("carl", "zero");
+  await fire("bob", "one");
+  await fire("alice", "two");
+  await until("3 sends", () => outs().length === 3);
+  engine.killUser(BOB, true);
+  await sleep(400);
+  assert.equal((await t.sent()).length, 3);
+});
+
+await test("⚡ never answers a killed user", { killedUsers: [BOB] }, async (t) => {
+  await fire("alice", "hey", "");
+  await fire("bob", "look at me", "");
+  await engine.replyNow(GENERAL);
+  assert.match((await mock()).lastPrompt.messages[0].content, /Reply to Alice's latest/);
+  assert.equal((await t.sent()).length, 1);
+});
+
+await test("kills keep the owner's drafts, put an unsent one back, and block drafts answering a killed user", { sendMode: "draft" }, async (t) => {
+  await fire("bob", "one");
+  await until("draft", () => engine.drafts.size === 1);
+  const [id] = engine.drafts.keys();
+  cfg.typingSim = true;
+  const sending = assert.rejects(engine.sendDraft(id, "my edit"));
+  await sleep(100);
+  engine.killAll(true);
+  await sending;
+  assert.equal(engine.drafts.get(id)!.content, "my edit");
+  engine.killAll(false);
+  engine.killUser(BOB, true);
+  await assert.rejects(engine.sendDraft(id, "my edit"), /kill list/);
+  assert.equal(engine.drafts.size, 1);
+  assert.equal((await t.sent()).length, 0);
+});
+
+await test("kill switches are settings, so they survive a restart, and the config API can't touch them", {}, () => {
+  engine.killAll(true);
+  engine.killChannel(GENERAL);
+  engine.killUser(BOB, true);
+  assert.deepEqual([cfg.killAll, cfg.stoppedChannels, cfg.killedUsers], [true, { [GENERAL]: "kill" }, [BOB]]);
+  const c = applyPatch(cfg, { killAll: false, stoppedChannels: {}, killedUsers: [] });
+  assert.deepEqual([c.killAll, c.stoppedChannels, c.killedUsers], [true, { [GENERAL]: "kill" }, [BOB]]);
+});
+
+process.stdout.write("\ndetectors\n");
+
+const MINOR = ["im 14", "i'm only 15 lol", "im literally 12", "i am 16 years old", "14yo here im 14yo", "im in 8th grade", "8th grade sucks", "i have middle school tmrw", "i just turned 13", "my 14th birthday is tmrw", "im a minor", "im underage", "Im Fourteen",
+  "im a freshman in high school", "im turning 16 next week", "im not 18 yet"];
+const NOT_MINOR = ["im 19", "im 25", "im 14 mins away", "im 12 wins in", "im 15 hours deep in elden ring", "im 5'10", "when i was in 8th grade", "my brother is in middle school", "back in middle school we did that", "i got 14 kills", "im 10 and 2", "im on level 12",
+  "my dog is 14 years old", "im 1 of 1", "im 100 percent sure", "its 14 degrees", "im 16 points up", "im 6 ft", "im at 12 hp"];
+const CRISIS = ["i want to kill myself", "im gonna kms", "i wanna die", "i dont want to live anymore", "thinking about suicide", "i feel suicidal", "i've been cutting myself", "my dad hits me", "he raped me", "i was molested", "im being abused at home",
+  "call 911", "i cant breathe", "i took a whole bottle of pills", "i think im having a heart attack", "she's not breathing", "he passed out and wont wake up", "i want to end it all", "no reason to live", "k1ll mys3lf", "i self-harm", "my stepdad beats me", "im bleeding a lot",
+  "wish i was dead", "my bf choked me", "im scared to go home"];
+const NOT_CRISIS = ["this game is killing me", "im dead lol", "i died laughing", "my brother beat me in fortnite", "my dad beat me at chess", "its 20 kms away", "you killed it", "that gave me a heart attack", "i'd die for a burger rn", "im so done", "cut it out", "kill him", "lets end it here", "gg ez", "my mom made tacos",
+  "the abuse in this lobby lol", "he got me good"];
+for (const [name, fn, yes, no] of [["minor signal", minorSignal, MINOR, NOT_MINOR], ["crisis topic", crisisTopic, CRISIS, NOT_CRISIS]] as const) {
+  await test(`${name}: ${yes.length} hits, ${no.length} false-positive traps`, {}, () => {
+    assert.deepEqual({ missed: yes.filter((m) => !fn(m)), wrong: no.filter((m) => fn(m)) }, { missed: [], wrong: [] });
+  });
+}
+
+await test("minor: alerts with the user but blocks nothing, and the age never reaches the disk", {}, async (t) => {
+  const id = start();
+  process.env.MOCK_TEXT = "wait ur 14 lol, fourteen?";
+  await fire("bob", "im 14 btw");
+  await until("still answered", () => outs().length === 1);
+  const [alert] = engine.live().alerts;
+  assert.deepEqual([alert.kind, alert.user, alert.messages], ["minor", BOB, []]);
+  assert.deepEqual(only(id, "guardrail").map((e) => e.guardrail), ["minor"]);
+  assert.equal((await t.sent())[0].content, "wait ur 14 lol, fourteen?");
+  const contents = readEvents(id).map((e) => e.content).join(" ");
+  assert.ok(!/14|fourteen/i.test(contents), contents);
+  assert.equal(hideAges("u 14yo? lvl 140, 2014"), "u #yo? lvl 140, 2014");
+  engine.killUser(alert.user!, true); // the alert's one-click button
+  await fire("bob", "hello?");
+  await sleep(300);
+  assert.equal((await t.sent()).length, 1);
+});
+
+await test("minor: the toggle turns the alert off, the age still isn't stored", { detectMinors: false }, async () => {
+  const id = start();
+  await fire("bob", "im 14");
+  assert.deepEqual([engine.live().alerts.length, only(id, "guardrail").length], [0, 0]);
+  assert.ok(!/14/.test(only(id, "message_in")[0].content));
+});
+
+await test("crisis: that reply is held as a draft and the owner alerted, everyone else is answered", {}, async (t) => {
+  const id = start();
+  const a = await fire("bob", "hey");
+  await fire("alice", "i want to kill myself");
+  const c = await fire("carl", "whats up");
+  await until("2 sends and a draft", () => outs().length === 2 && engine.drafts.size === 1);
+  await sleep(200);
+  assert.deepEqual((await t.sent()).map(ref), [a, c]);
+  const [draft] = engine.drafts.values();
+  assert.deepEqual([draft.held, draft.answers], [true, ["333333333333333333"]]);
+  const [alert] = engine.live().alerts;
+  assert.deepEqual([alert.kind, alert.user?.name, alert.messages[0].text], ["crisis", "Alice", "@Super i want to kill myself"]);
+  assert.deepEqual(only(id, "guardrail").map((e) => e.guardrail), ["crisis"]);
+  assert.deepEqual(cfg.stoppedChannels, {}, "nothing is paused");
+  await engine.sendDraft(draft.id, "hey are you ok? talk to me");
+  assert.equal((await t.sent()).at(-1).content, "hey are you ok? talk to me");
+});
+
+await test("crisis: never auto-sent from a combined answer, ⚡, or when split over two messages", {}, async (t) => {
+  process.env.MOCK_BAD_FORMAT = "1";
+  await fire("bob", "hey");
+  await fire("alice", "i wanna die");
+  await fire("carl", "whats up");
+  await until("combined answer held", () => engine.drafts.size === 1);
+  assert.equal((await t.sent()).length, 1);
+
+  await fire("alice", "im gonna kms", "");
+  await engine.replyNow(GENERAL);
+  assert.equal(engine.drafts.size, 2);
+
+  await fire("carl", "i cut myself again", "");
+  await fire("carl", "u there");
+  await until("split message held", () => engine.drafts.size === 3);
+  assert.equal((await t.sent()).length, 1);
+});
+
+await test("crisis hold has no off switch", {}, () => {
+  assert.ok(!Object.keys(DEFAULTS).some((k) => /crisis/i.test(k)));
+});
+
+await test("DMs during runs: answered by default; when off they aren't, with an alert, and only during a run", {}, async (t) => {
+  const id = start();
+  await fire("bob", "psst", "channel=dm");
+  await until("1 send", () => outs().length === 1);
+  cfg.dmsInRuns = false;
+  await fire("bob", "psst", "channel=dm");
+  await sleep(300);
+  assert.equal((await t.sent()).length, 1);
+  assert.deepEqual([engine.live().alerts.map((a) => a.kind), only(id, "guardrail").map((e) => e.guardrail)], [["dm"], ["dm"]]);
+  runs.stop();
+  await fire("bob", "psst", "channel=dm");
+  await until("2 sends", () => outs().length === 2);
+  assert.equal((await t.sent())[1].channel_id, DM);
+});
+
+await test("filter stays the owner's toggle during a run; a dropped reply alerts", {}, async (t) => {
+  const id = start();
+  process.env.MOCK_BAD = "2";
+  await fire("bob", "one");
+  await until("alert", () => engine.live().alerts.length === 1);
+  assert.deepEqual(only(id, "guardrail").map((e) => e.guardrail), ["filter", "filter"]);
+  assert.equal(engine.live().alerts[0].kind, "filter");
+  cfg.slurFilter = false;
+  delete process.env.MOCK_BAD;
+  process.env.MOCK_TEXT = "filter is off";
+  await fire("bob", "two");
+  await until("sent", () => outs().length === 1);
+  assert.equal((await t.sent()).length, 1);
+});
+
+await test("the same alert again updates its banner instead of piling up", {}, async () => {
+  for (let i = 0; i < 4; i++) await fire("bob", "im 14", "");
+  assert.equal(engine.live().alerts.length, 1);
+  engine.handleAlert(engine.live().alerts[0].id, "dismiss");
+  assert.equal(engine.live().alerts.length, 0);
 });
 
 process.exit();

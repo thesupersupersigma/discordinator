@@ -3,7 +3,7 @@
 export type ProviderId = "anthropic" | "silk";
 export type TriggerMode = "mention" | "all" | "manual";
 export type SendMode = "auto" | "draft";
-export type StopReason = "pause" | "takeover"; // people pressed it | the owner took over
+export type StopReason = "kill" | "pause" | "takeover"; // the owner's switch | people pressed it | the owner took over
 export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 
 // ---------- experiment runs ----------
@@ -45,17 +45,24 @@ export interface LiveRun extends RunInfo {
   timeline: TimelineItem[];
 }
 
+export interface Person {
+  id: string;
+  name: string;
+}
+
 /** Everything that changes with each message; pushed as one SSE event. */
 export interface Live {
   run: LiveRun | null;
   alerts: Alert[];
+  people: Person[]; // recently active, newest first
 }
 
 /** Needs the owner's eyes. Kept in memory only. */
 export interface Alert {
   id: string;
   t: number;
-  kind: "pressing";
+  kind: "pressing" | "crisis" | "minor" | "dm" | "filter";
+  user: Person | null; // who it's about; offers their kill switch
   channelId: string;
   channelLabel: string;
   reason: string;
@@ -95,6 +102,10 @@ export interface Config {
   pressRepeat: number; // one person bringing up bot/AI this many times → pause + alert
   pressPeople: number; // …or this many different people…
   pressWindowMin: number; // …within this many minutes
+  detectMinors: boolean; // alert when someone says they're under 18
+  dmsInRuns: boolean; // answer DMs while a run is active
+  killAll: boolean; // global kill switch
+  killedUsers: Person[]; // the AI never answers these people
   stoppedChannels: Record<string, StopReason>; // channel id → why the AI stays out of it
   watched: WatchedChannel[];
 }
@@ -114,6 +125,8 @@ export interface Draft {
   channelLabel: string;
   replyTo: string | null;
   replyToText: string | null;
+  answers: string[]; // ids of the people this answers
+  held: boolean; // crisis topic: only the owner can send it
   content: string;
   createdAt: number;
 }

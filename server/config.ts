@@ -36,6 +36,10 @@ export const DEFAULTS: Config = {
   pressRepeat: 2,
   pressPeople: 2,
   pressWindowMin: 10,
+  detectMinors: true,
+  dmsInRuns: true,
+  killAll: false,
+  killedUsers: [],
   stoppedChannels: {},
   watched: [],
 };
@@ -133,6 +137,8 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "pressWindowMin":
         next.pressWindowMin = num(v, 1, 1440, cfg.pressWindowMin);
         break;
+      case "detectMinors":
+      case "dmsInRuns":
       case "typingSim":
       case "replyAsReply":
       case "ignoreBots":

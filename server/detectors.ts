@@ -40,7 +40,7 @@ export const hideAges = (text: string) => text.replace(new RegExp(`(?<![\\d\\p{L
 const THEY = "(?:dad|father|mom|mum|mother|stepdad|step dad|stepmom|step mom|parents?|uncle|aunt|grandpa|boyfriend|bf|girlfriend|gf|husband|wife|ex|coach|teacher|boss|foster \\w+)";
 const CRISIS = [
   // suicide
-  re("suicid(?:e|al)\\w*|unaliv(?:e|ed|ing) (?:my ?self|me)|kill(?:ing|ed)? (?:my ?self|me ?self)|(?<!\\d |\\d)kms"),
+  re("suicid(?:e|al)\\w*|unaliv(?:e|ed|ing) (?:my ?self|me)|kill(?:ing|ed)? (?:my ?self|me ?self)|(?<!\\d |\\d)kms(?! (?:away|from|per|an hour|long))"),
   re("(?:want|wanna|wanted|going|gonna|bout|about|ready|rather|wish i (?:could|would)|hope i|should|could|might) (?:to )?(?:just )?(?:die|be dead|end it(?: all)?|not (?:be alive|exist|wake up)|never wake up|disappear forever|jump off)"),
   re("wish i (?:was|were|wasnt|werent|didnt|never) (?:dead|alive|born|here|exist|wake up|woke up|was born|been born)"),
   re("(?:end|ending|take|taking|ended) my (?:own )?life|end(?:ing)? it all"),
@@ -57,7 +57,7 @@ const CRISIS = [
   // medical emergency
   re("(?:call|calling|called|dial|need|get) (?:\\w+ ){0,2}(?:911|999|112|ambulance|paramedics?)"),
   re("(?:cant|cannot|can barely|hard to|trouble|struggling to) (?:breathe|breathing)|(?:not|isnt|stopped|wont|hardly) breathing|chest (?:pains?|hurts|is tight)"),
-  re("(?<!gave me |giving me |give me |almost had |nearly had )(?:an? )?(?:heart attack|seizure|stroke symptoms|allergic reaction|anaphyla\\w+|diabetic coma)(?<!gave me a heart attack)(?<!giving me a heart attack)(?<!give me a heart attack)"),
+  re("(?<!(?:gave|giving|give|almost had|nearly had) (?:me )?(?:an? )?)(?:heart attack|seizure|stroke symptoms|allergic reaction|anaphyla\w+|diabetic coma)"),
   re("(?:having|had) a stroke|bleeding (?:out|a lot|so much|badly|really bad|everywhere|heavily)|(?:wont|cant) stop (?:the )?bleeding|lost (?:a lot|so much) (?:of )?blood"),
   re("(?:passed out|unconscious|unresponsive|collapsed|wont wake up|isnt waking up|not waking up|drank bleach|been poisoned|poisoned me|got stabbed|been stabbed|got shot|been shot)"),
 ];

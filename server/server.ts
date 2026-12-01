@@ -277,8 +277,14 @@ const routes: [string, RegExp, Handler][] = [
     json(res, 200, state());
   }],
 
-  ["POST", /^\/api\/resume-channel$/, async (req, res) => {
-    engine.resumeChannel(String((await readBody(req)).channelId));
+  ["POST", /^\/api\/kill\/(all|channel|user)$/, async (req, res, [scope]) => {
+    const { id, name, on } = await readBody(req);
+    if (typeof on !== "boolean") throw new Error("on must be true or false");
+    if (scope !== "all" && !/^\d+$/.test(String(id))) throw new Error("Bad id");
+    if (scope === "all") engine.killAll(on);
+    else if (scope === "user") engine.killUser({ id: String(id), name: String(name ?? "?").slice(0, 100) }, on);
+    else if (on) engine.killChannel(String(id));
+    else engine.resumeChannel(String(id));
     json(res, 200, state());
   }],
 

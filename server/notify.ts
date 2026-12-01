@@ -6,6 +6,10 @@ import type { Alert } from "../shared/types.ts";
 // no quotes, < or & in these: they go straight into the script's XML string
 const TEXT: Record<Alert["kind"], string> = {
   pressing: "People are pressing it about being a bot. The AI is paused there.",
+  crisis: "Possible crisis message. The reply is waiting for you in Drafts.",
+  minor: "Someone says they are under 18.",
+  dm: "Someone sent a DM and DMs are off for this run.",
+  filter: "The filter dropped an AI reply.",
 };
 
 const script = (text: string) => `
@@ -17,10 +21,10 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powersh
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show((New-Object Windows.UI.Notifications.ToastNotification $x))
 `;
 
-let last = 0;
+const last = new Map<Alert["kind"], number>();
 
 export function notify(kind: Alert["kind"]) {
-  if (process.platform !== "win32" || Date.now() - last < 5000) return; // the banner shows every alert, toasts needn't pile up
-  last = Date.now();
+  if (process.platform !== "win32" || Date.now() - (last.get(kind) ?? 0) < 5000) return; // the banner shows every alert, toasts needn't pile up
+  last.set(kind, Date.now());
   spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script(TEXT[kind])], { stdio: "ignore", windowsHide: true }).on("error", () => {});
 }
