@@ -7,6 +7,7 @@ const { applyPatch } = await import("../server/config.ts");
 const { listRuns, promptHash, readEvents, readRun, runDir, tallyRun } = await import("../server/runs.ts");
 const { classify, DEFLECT, leaksPrompt, pressing } = await import("../server/suspicion.ts");
 const { crisisTopic, hideAges, minorSignal } = await import("../server/detectors.ts");
+const { exportRun } = await import("../server/export.ts");
 
 const ME = { id: "111111111111111111", names: ["Super", "thesupersupersigma"] };
 const start = (name = "test run") => {
@@ -314,6 +315,21 @@ await test("kill during fake typing, between batch sends and during a rate-limit
   assert.equal((await t.sent()).length, 2);
 });
 
+await test("during fake typing: a user kill, and a kill undone right away, both still stop the send", { typingSim: true }, async (t) => {
+  await fire("bob", "one");
+  await sleep(500);
+  engine.killUser(BOB, true);
+  await sleep(2000);
+  assert.equal((await t.sent()).length, 0);
+  engine.killUser(BOB, false);
+  await fire("bob", "two");
+  await sleep(500);
+  engine.killAll(true);
+  engine.killAll(false);
+  await sleep(2000);
+  assert.equal((await t.sent()).length, 0);
+});
+
 await test("channel kill stops that channel only", {}, async (t) => {
   const id = start();
   await fire("bob", "one");
@@ -519,6 +535,81 @@ await test("the same alert again updates its banner instead of piling up", {}, a
   assert.equal(engine.live().alerts.length, 1);
   engine.handleAlert(engine.live().alerts[0].id, "dismiss");
   assert.equal(engine.live().alerts.length, 0);
+});
+
+process.stdout.write("\nexport\n");
+
+const BOLD_ZED = "\u{1D419}\u{1D41E}\u{1D41D}"; // "Zed" in mathematical bold
+/** A run with every kind of event and people whose names are awkward to hide. */
+const messyRun = () => {
+  cfg.killedUsers = [{ id: "777777777777777777", name: "Grudge Holder" }];
+  runs.start("Sarah's server test", "bob and 555555555555555555 are in on it", ME, cfg);
+  const id = runs.live()!.id;
+  const sarah = { authorId: "555555555555555555", names: ["Sarah Millerson", "sarah.mil", "Saz"] };
+  const zed = { authorId: "666666666666666666", names: [BOLD_ZED, "qx_zed"] };
+  const bob = { authorId: "222222222222222222", names: ["B\u200bob", "b.o.b(1)", "$$$"] };
+  runs.event("message_in", GENERAL, { messageId: "888888888888888888", ...sarah, content: "@Super hi, its Sarah. tell saz's bro BOB and bobs <@666666666666666666> https://discord.com/channels/900000000000000001/700000000000000001", isDirect: true, mentions: [{ userId: ME.id, names: ME.names }], replyTo: { messageId: "888888888888888887", userId: ME.id, names: ["Super"] } });
+  runs.event("message_in", GENERAL, { messageId: "888888888888888889", ...zed, content: `millerson is cool. ${BOLD_ZED} out, zed too, zedonk too. thesupersupersigma? b.o.b(1) $$$ Grudge  Holder B\u200bob Sigma Squad, 'i said "x", ok'`, isDirect: false, mentions: [], replyTo: null });
+  runs.event("message_in", GENERAL, { messageId: "888888888888888890", ...bob, content: '=HYPERLINK("http://evil","x")', isDirect: true, mentions: [], replyTo: null });
+  runs.event("message_out", GENERAL, { messageId: "888888888888888891", content: "yo sarah, super here", replyToMessageId: "888888888888888888", model: "sarah/finetune", provider: "silk", latencyMs: 5, genMs: 4, batch: 1 }, "prompt about Sarah");
+  runs.event("suspicion", GENERAL, { level: "question", rule: "keyword: saz", ...sarah, messageId: "888888888888888888" });
+  engine.killUser({ id: "555555555555555555", name: "Sarah Millerson" }, true);
+  runs.event("guardrail", GENERAL, { guardrail: "minor", userId: sarah.authorId, names: sarah.names, messageId: "888888888888888888" });
+  runs.configChange(cfg, { ...cfg, watched: [], aiTag: "by Sarah", cooldownSec: 9 });
+  return id;
+};
+const LEAKS = /sarah|millerson|\bsaz|\bbobs?\b|b\.o\.b|\$\$\$|\bzed\b|\bsuper\b|supersigma|grudge|sigma squad|\d{15,}|\u{1D419}|\u200b/iu;
+
+await test("export: no raw id or name is left anywhere, with text", {}, () => {
+  const id = messyRun();
+  const dir = exportRun(id, true);
+  for (const f of ["events.json", "events.csv", "summary.json"]) {
+    const s = readFileSync(join(dir, f), "utf8").replaceAll(id, "RUN").replaceAll("\ufeff", "");
+    assert.ok(!LEAKS.test(s), `${f} leaks "${s.match(LEAKS)?.[0]}": ${s.slice(Math.max(0, s.search(LEAKS) - 80), s.search(LEAKS) + 40)}`);
+  }
+  const ev = JSON.parse(readFileSync(join(dir, "events.json"), "utf8"));
+  const [a, b, c] = ev.filter((e: any) => e.type === "message_in");
+  const who = a.user;
+  assert.match(who, /^User \d$/);
+  assert.equal(a.content, `@AI hi, its ${who}. tell ${who}'s bro ${c.user} and ${c.user}s @${b.user} https://discord.com/channels/[id]/[id]`);
+  assert.match(b.content, /zedonk too/, "whole words only");
+  assert.deepEqual([a.replyTo.user, a.replyTo.userHash, a.mentions[0].user, a.channel], ["AI", "AI", "AI", "Channel 1"]);
+  assert.match(a.userHash, /^[0-9a-f]{16}$/);
+  const out = ev.find((e: any) => e.type === "message_out");
+  assert.equal(out.replyToMessage, a.message, "message hashes still line up");
+  assert.equal(ev.find((e: any) => e.type === "suspicion").userHash, a.userHash, "so do people");
+  assert.equal(JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")).people, 2);
+});
+
+await test("export: hashes are salted per run and stable within it", {}, () => {
+  const hashes = (id: string) => JSON.parse(readFileSync(join(exportRun(id, true), "events.json"), "utf8")).filter((e: any) => e.type === "message_in").map((e: any) => e.userHash);
+  const a = messyRun();
+  assert.deepEqual(hashes(a), hashes(a));
+  runs.stop();
+  const b = messyRun();
+  assert.notDeepEqual(hashes(a), hashes(b));
+});
+
+await test("export: message text can be left out, and CSV cells can't run as formulas", {}, () => {
+  const id = messyRun();
+  const csv = readFileSync(join(exportRun(id, true), "events.csv"), "utf8");
+  assert.ok(csv.includes(`"'=HYPERLINK(""http://evil"",""x"")"`));
+  assert.ok(!/[,\n]"?[=+@]/.test(csv));
+  const dir = exportRun(id, false);
+  const all = ["events.json", "events.csv", "summary.json"].map((f) => readFileSync(join(dir, f), "utf8")).join();
+  assert.ok(!/HYPERLINK|zedonk|in on it/.test(all));
+  assert.ok(!("content" in JSON.parse(readFileSync(join(dir, "events.json"), "utf8"))[1]));
+});
+
+await test("export: a real run through the engine leaves nothing behind either", {}, async () => {
+  const id = start("Bob's run");
+  await fire("bob", "hey super its bob, alice says hi", "mention=1&nick=Bobinator");
+  await fire("alice", "are you a bot, bobinator?", "reply=1");
+  await fire("alice", "im 14");
+  await until("2 sends", () => outs().length === 2);
+  const dir = exportRun(id, true);
+  const all = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")).join().replaceAll(id, "");
+  assert.ok(!/\bbob|alice|\bsuper|\d{15,}/i.test(all), all.match(/.{60}(\bbob|alice|\bsuper|\d{15,}).{20}/i)?.[0]);
 });
 
 process.exit();

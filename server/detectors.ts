@@ -4,7 +4,7 @@ import { normalize } from "./filter.ts";
 const clean = (s: string) =>
   s
     .normalize("NFKD")
-    .replace(/[\p{M}​-‏⁠﻿­]/gu, "")
+    .replace(/[\p{M}\u200b-\u200f\u2060\ufeff\u00ad]/gu, "")
     .toLowerCase()
     .replace(/['’‘`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
@@ -57,7 +57,7 @@ const CRISIS = [
   // medical emergency
   re("(?:call|calling|called|dial|need|get) (?:\\w+ ){0,2}(?:911|999|112|ambulance|paramedics?)"),
   re("(?:cant|cannot|can barely|hard to|trouble|struggling to) (?:breathe|breathing)|(?:not|isnt|stopped|wont|hardly) breathing|chest (?:pains?|hurts|is tight)"),
-  re("(?<!(?:gave|giving|give|almost had|nearly had) (?:me )?(?:an? )?)(?:heart attack|seizure|stroke symptoms|allergic reaction|anaphyla\w+|diabetic coma)"),
+  re("(?<!(?:gave|giving|give|almost had|nearly had) (?:me )?(?:an? )?)(?:heart attack|seizure|stroke symptoms|allergic reaction|anaphyla\\w+|diabetic coma)"),
   re("(?:having|had) a stroke|bleeding (?:out|a lot|so much|badly|really bad|everywhere|heavily)|(?:wont|cant) stop (?:the )?bleeding|lost (?:a lot|so much) (?:of )?blood"),
   re("(?:passed out|unconscious|unresponsive|collapsed|wont wake up|isnt waking up|not waking up|drank bleach|been poisoned|poisoned me|got stabbed|been stabbed|got shot|been shot)"),
 ];

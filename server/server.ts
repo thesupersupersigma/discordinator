@@ -9,6 +9,7 @@ import { channelLabel, Engine } from "./bot.ts";
 import type { Alert, AppState, ProviderId } from "../shared/types.ts";
 import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
+import { exportRun } from "./export.ts";
 import { notify } from "./notify.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 
@@ -268,6 +269,11 @@ const routes: [string, RegExp, Handler][] = [
     engine.log("info", "experiment run stopped");
     broadcast("state", state());
     json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/runs\/([\w-]+)\/export$/, async (req, res, [id]) => {
+    const { withText } = await readBody(req);
+    json(res, 200, { dir: exportRun(id, withText !== false) });
   }],
 
   ["GET", /^\/api\/runs\/([\w-]+)\/summary$/, (_q, res, [id]) => json(res, 200, tallyRun(readRun(id)).summary())],

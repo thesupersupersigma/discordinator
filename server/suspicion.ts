@@ -19,7 +19,7 @@ export function leaksPrompt(reply: string, system: string) {
 const clean = (s: string) =>
   s
     .normalize("NFKD")
-    .replace(/[\p{M}​-‏⁠﻿­]/gu, "") // accents, zero-width
+    .replace(/[\p{M}\u200b-\u200f\u2060\ufeff\u00ad]/gu, "") // accents, zero-width
     .toLowerCase()
     .replace(/\ba\.i\b\.?/g, "ai")
     .replace(/['’‘`]/g, "")
