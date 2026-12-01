@@ -222,6 +222,7 @@ export class Engine {
       ].join("\n");
       if (triggers && triggers.length > 1) this.log("ai", `answering ${[...new Set(triggers.map((t) => displayName(t.author)))].join(" + ")} together`);
 
+      const prompt = cfg.systemPrompts[`${cfg.provider}:${cfg.model}`] ?? cfg.systemPrompt;
       const apiKey = cfg[PROVIDERS[cfg.provider].keyField];
       const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) };
       const guard = cfg.slurFilter
@@ -232,7 +233,7 @@ export class Engine {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
-        const raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
+        const raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system: fill(prompt) + guard + extraNudge, user });
 
         let bodies: { to: DMessage | null; body: string }[] = [{ to: triggers && target, body: raw }];
         if (triggers && triggers.length > 1) {

@@ -17,6 +17,7 @@ export const DEFAULTS: Config = {
   provider: "anthropic",
   model: "claude-haiku-5-5",
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  systemPrompts: {},
   trigger: "mention",
   sendMode: "draft",
   cooldownSec: 20,
@@ -92,6 +93,14 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "aiTag":
       case "blockedWords":
         if (typeof v === "string") next[k] = v;
+        break;
+      case "systemPrompts": // merged: only the models in the patch change; null = back to the default
+        next.systemPrompts = { ...cfg.systemPrompts };
+        for (const [model, prompt] of Object.entries(v ?? {})) {
+          if (!/^(anthropic|silk):./.test(model)) continue;
+          if (typeof prompt === "string") next.systemPrompts[model] = prompt;
+          else if (prompt === null) delete next.systemPrompts[model];
+        }
         break;
       case "trigger":
         if (v === "mention" || v === "all" || v === "manual") next.trigger = v;

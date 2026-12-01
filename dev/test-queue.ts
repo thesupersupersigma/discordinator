@@ -1,10 +1,10 @@
-// Reply-queue tests, offline: runs the real Engine + DiscordClient against dev/mock.ts.
+// Reply-queue and prompt tests, offline: runs the real Engine + DiscordClient against dev/mock.ts.
 //   npm test        (stop `npm run mock` first, both use port 7999)
 import "./mock.ts";
 import assert from "node:assert/strict";
 import type { Config, Draft, LogEntry } from "../shared/types.ts";
 
-const { DEFAULTS } = await import("../server/config.ts");
+const { applyPatch, DEFAULTS } = await import("../server/config.ts");
 const { DiscordClient } = await import("../server/discord.ts");
 const { Engine, parseReplies } = await import("../server/bot.ts");
 
@@ -180,6 +180,25 @@ await test("filter is per answer: the clean ones still go out", {}, async (t) =>
   await until("2 sends", () => outs().length === 2);
   await sleep(200);
   assert.deepEqual((await t.sent()).map(ref).slice(1), [c]);
+});
+
+await test("per-model prompt wins over the default, only for its own model", { systemPrompts: { "anthropic:claude-haiku-5-5": "custom for {username}" } }, async () => {
+  await fire("bob", "one");
+  await until("1 send", () => outs().length === 1);
+  assert.match((await mock()).lastPrompt.system, /^custom for Super/);
+  cfg.model = "claude-opus-5-5";
+  await fire("bob", "two");
+  await until("2 sends", () => outs().length === 2);
+  assert.match((await mock()).lastPrompt.system, /^You are Super, chatting/);
+});
+
+await test("systemPrompts patches merge, reset with null, and ignore junk", {}, async () => {
+  let c = applyPatch(DEFAULTS, { systemPrompts: { "anthropic:a": "A", "silk:b": "B", junk: "x", __proto__: "x", "silk:c": 5 } });
+  assert.deepEqual(c.systemPrompts, { "anthropic:a": "A", "silk:b": "B" });
+  c = applyPatch(c, { systemPrompts: { "anthropic:a": null } });
+  assert.deepEqual(c.systemPrompts, { "silk:b": "B" });
+  assert.deepEqual(applyPatch(c, { systemPrompts: null }).systemPrompts, { "silk:b": "B" });
+  assert.deepEqual(DEFAULTS.systemPrompts, {});
 });
 
 await test("parser: quotes, missing/truncated closers, unknown and duplicate ids, junk around blocks", {}, async () => {

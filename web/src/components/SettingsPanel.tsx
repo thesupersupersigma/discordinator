@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { AtSign, Bot, Brain, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
+import { AtSign, Bot, Brain, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RotateCcw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppState, ProviderId, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
@@ -17,12 +17,10 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
     }
   };
 
-  const [prompt, setPrompt] = useState(c.systemPrompt);
   const [tag, setTag] = useState(c.aiTag);
   const [blocked, setBlocked] = useState(c.blockedWords);
   const [keyRev, setKeyRev] = useState(0); // bumped per saved key, so a replaced key reloads the model list
   const [testing, setTesting] = useState(false);
-  useEffect(() => setPrompt(c.systemPrompt), [c.systemPrompt]);
   useEffect(() => setTag(c.aiTag), [c.aiTag]);
   useEffect(() => setBlocked(c.blockedWords), [c.blockedWords]);
 
@@ -65,9 +63,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
       </Card>
 
       <Card title="Personality" icon={<Theater size={18} />} delay={0.1}>
-        <Field label="System prompt" hint={<>Placeholders: <code>{"{username}"}</code> <code>{"{where}"}</code> <code>{"{channel}"}</code> <code>{"{server}"}</code>. The model can answer <code>SKIP</code> to stay quiet.</>}>
-          <textarea rows={7} value={prompt} onChange={(e) => setPrompt(e.target.value)} onBlur={() => prompt !== c.systemPrompt && set({ systemPrompt: prompt })} />
-        </Field>
+        <PromptEditor config={c} set={set} />
         <Field label="Tag on AI messages" hint="Optional. e.g. “🤖” gets appended to everything the AI sends.">
           <input value={tag} placeholder="(none)" onChange={(e) => setTag(e.target.value)} onBlur={() => tag !== c.aiTag && set({ aiTag: tag })} />
         </Field>
@@ -137,6 +133,59 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
       </Card>
     </div>
   );
+}
+
+/** Edits the selected model's own prompt, or the default that every other model uses. */
+function PromptEditor({ config: c, set }: { config: AppState["config"]; set: (patch: Record<string, unknown>) => void }) {
+  const [tab, setTab] = useState<"model" | "default">("model");
+  const key = `${c.provider}:${c.model}`;
+  const own = c.systemPrompts[key] as string | undefined;
+  const customize = (prompt: string | null) => set({ systemPrompts: { [key]: prompt } });
+  const isDefault = tab === "default";
+  return (
+    <>
+      <Segmented
+        id="prompt-tab"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "model", label: "This model" },
+          { value: "default", label: "Default" },
+        ]}
+      />
+      <Field
+        label="System prompt"
+        right={
+          isDefault ? undefined : own === undefined ? (
+            <button type="button" className="link" onClick={() => customize(c.systemPrompt)}>
+              <PencilLine size={13} /> Customize for this model
+            </button>
+          ) : (
+            <button type="button" className="link" onClick={() => confirm(`Delete the custom prompt for ${c.model} and use the default?`) && customize(null)}>
+              <RotateCcw size={13} /> Reset to default
+            </button>
+          )
+        }
+        hint={<>Placeholders: <code>{"{username}"}</code> <code>{"{where}"}</code> <code>{"{channel}"}</code> <code>{"{server}"}</code>. The model can answer <code>SKIP</code> to stay quiet.</>}
+      >
+        <div className="prompt-status" role="status">
+          {isDefault ? "Default prompt, for models without their own" : own === undefined ? "Using default prompt" : `Custom prompt for ${c.model}`}
+        </div>
+        <PromptText
+          key={isDefault ? "default" : key}
+          value={isDefault ? c.systemPrompt : (own ?? c.systemPrompt)}
+          readOnly={!isDefault && own === undefined}
+          onSave={(v) => (isDefault ? set({ systemPrompt: v }) : customize(v))}
+        />
+      </Field>
+    </>
+  );
+}
+
+function PromptText({ value, readOnly, onSave }: { value: string; readOnly: boolean; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return <textarea rows={7} aria-label="System prompt" value={text} readOnly={readOnly} onChange={(e) => setText(e.target.value)} onBlur={() => !readOnly && text !== value && onSave(text)} />;
 }
 
 /** Rough Discord rendering of the tag: "-# " subtext, "# "/"## "/"### " headers only work at the start of a line. */

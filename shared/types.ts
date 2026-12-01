@@ -18,7 +18,8 @@ export interface Config {
   silkKey: string;
   provider: ProviderId;
   model: string;
-  systemPrompt: string;
+  systemPrompt: string; // default, used by every model without its own prompt
+  systemPrompts: Record<string, string>; // "<provider>:<model>" → prompt
   trigger: TriggerMode;
   sendMode: SendMode;
   cooldownSec: number;
