@@ -44,6 +44,9 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 | **Context messages** | How many recent messages the model sees |
 | **Tag on AI messages** | Optional suffix like `🤖` on every AI message |
 | **Put tag on its own line** | Puts the tag on a new line, so line-start formatting like `-# sent by ai` (small grey text) works |
+| **Split into several messages** | The model may send a reply as a few short messages in a row. Max messages, typing speed and randomness are sliders |
+| **Split long replies anyway** | Off by default. Cuts a long message the model didn't split, at line breaks or sentence ends |
+| **Allow message edits** | Tells the model how to edit a message it just sent. It only happens if your prompt asks for it |
 | **Fake typing** | Shows "is typing…" for a beat first |
 | **Send as a reply** | Uses Discord's reply arrow on the triggering message |
 
@@ -64,6 +67,14 @@ The model can answer `SKIP` to stay quiet. It never replies to your own messages
 
 ### When several people want an answer
 Pings, replies to you and DMs queue up per channel while the AI is busy or cooling down (max 5 waiting, oldest dropped). Everyone waiting is answered in one generation, each with their own Discord reply, sent back to back with a short typing-sized gap. The cooldown is the gap between generations. In **Anything** mode, ordinary messages aren't queued. ■ empties the queue; ⚡ skips the cooldown.
+
+### Split replies and edits
+- The first message is the Discord reply, the rest are plain messages, each with its own "is typing…" and a short pause. The AI tag goes on the last one, and the cooldown counts from it.
+- The kill switches, a pause and ■ are checked before every message: the rest of a stopped burst is never sent. Pings that come in meanwhile wait until it's done.
+- The filter reads the messages one by one and as one, so a word split across two is caught. An edit it blocks is skipped and the message stays as it was sent.
+- In **Drafts** each message has its own box; move, remove or add some, and change or remove an edit.
+- The app never edits on its own. To get edits, ask for them in your prompt. The default prompt says "One message only", so change that line if you want more bursts.
+- When other people edit a message, the AI sees the new text. An edit never triggers a reply.
 
 ### Media
 The AI can understand what people post. Everything is in the **Media** card: a master switch, one per type, and limits.
@@ -104,7 +115,7 @@ npm start -- --no-open       # don't open the browser
 npm run serve                # run without rebuilding the panel
 npm run dev                  # hot-reload: API on :7171 + Vite on :5173
 npm run typecheck            # tsc on server + web
-npm test                     # offline tests, about two minutes (stop npm run mock first)
+npm test                     # offline tests, about three minutes (stop npm run mock first)
 npm run mock                 # offline: fake Discord + fake AI (token "good-token"), see dev/mock.ts
 ```
 
@@ -125,6 +136,7 @@ server/
   discord.ts   Discord REST + gateway client (no deps; Node's built-in fetch/WebSocket)
   bot.ts       auto-reply engine: triggers, cooldowns, prompt building, drafts
   ai.ts        Anthropic + Silk Compute providers
+  split.ts     one answer → several messages and edits
   media.ts     pictures, GIFs, videos, voice messages → text; cache and limits
   ffmpeg.ts    optional: frames and sound out of videos and GIFs
   filter.ts    n-word / blocked-word output filter

@@ -465,6 +465,19 @@ for (const [what, stop] of Object.entries({ kill: () => engine.killAll(true), "â
   });
 }
 
+await test("a pending edit is cancelled: kill while waiting out a rate limit", burst, async () => {
+  const n = await count();
+  process.env.MOCK_BODY = "teh <edit>the</edit>";
+  await fire("bob", "yo");
+  await until("sent", () => outs().length === 1);
+  process.env.MOCK_429 = "1";
+  await sleep(450); // rate limited
+  engine.killAll(true);
+  delete process.env.MOCK_429;
+  await sleep(700);
+  assert.equal(await count(), n);
+});
+
 await test("a failed edit doesn't cost the rest of the burst", burst, async (t) => {
   process.env.MOCK_PATCH_FAIL = "1";
   process.env.MOCK_BODY = "teh <edit>the</edit>\n|||\nlol";
@@ -569,6 +582,46 @@ await test("an age that's edited in is alerted and never stored", {}, async () =
   await edit(m, "im 14 btw");
   assert.ok(engine.live().alerts.some((a) => a.kind === "minor"));
   assert.doesNotMatch(JSON.stringify(readEvents(id).map((e) => e.content)), /14/);
+});
+
+process.stdout.write("\nruns\n");
+
+const { exportRun } = await import("../server/export.ts");
+const { join } = await import("node:path");
+const { readFileSync } = await import("node:fs");
+
+await test("each part is a message_out with its burst, an edit is a message_edit", burst, async () => {
+  const id = start();
+  process.env.MOCK_BODY = "a\n|||\nteh <edit>the</edit>\n|||\nc";
+  const trigger = await fire("bob", "yo");
+  await until("done", () => logged("sent 3-part reply"));
+  const out = events(id, "message_out");
+  assert.deepEqual(out.map((e) => [e.content, e.partIndex, e.partCount, e.replyToMessageId]), [["a", 1, 3, trigger], ["teh", 2, 3, null], ["c", 3, 3, null]]);
+  assert.equal(new Set(out.map((e) => e.burstId)).size, 1);
+  assert.ok(out[0].delayMs < 60 && out[1].delayMs >= 55 && out[1].delayMs < 300 && out[2].delayMs >= 350, JSON.stringify(out.map((e) => e.delayMs)));
+  const [e] = events(id, "message_edit");
+  assert.deepEqual([e.burstId, e.partIndex, e.before, e.after, e.messageId], [out[0].burstId, 2, "teh", "the", out[1].messageId]);
+  assert.ok(e.delayMs >= 290 && e.delayMs < 700);
+  assert.ok(out.every((e) => e.to === undefined), "no names outside the fields the export scrubs");
+});
+
+await test("summary: parts per reply and share of multi-part replies; old logs count as one part each", {}, () => {
+  start();
+  const s = () => runs.live()!.summary;
+  assert.deepEqual([s().partsPerReply, s().multiPartShare], [null, null]);
+  for (const e of [{}, { partIndex: 1 }, { partIndex: 2 }, { partIndex: 3 }, { partIndex: 1 }, { partIndex: 2 }, { partIndex: 1, partCount: 4 }]) runs.event("message_out", GENERAL, e);
+  assert.deepEqual([s().partsPerReply, s().multiPartShare], [7 / 4, 0.5]);
+});
+
+await test("an export without text has no edit text either, and ages are masked in it", burst, async () => {
+  const id = start();
+  process.env.MOCK_BODY = "wait ur 14 zebra <edit>wait ur 14 giraffe</edit>";
+  await fire("bob", "im 14");
+  await until("edited", () => logged("edited part"));
+  const [e] = events(id, "message_edit");
+  assert.deepEqual([e.before, e.after], ["wait ur # zebra", "wait ur # giraffe"]);
+  for (const f of ["events.json", "events.csv"]) assert.doesNotMatch(readFileSync(join(exportRun(id, false), f), "utf8"), /zebra|giraffe/);
+  assert.match(readFileSync(join(exportRun(id, true), "events.csv"), "utf8"), /giraffe/);
 });
 
 process.exit();

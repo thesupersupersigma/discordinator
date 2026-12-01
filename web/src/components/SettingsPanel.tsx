@@ -142,6 +142,18 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         <Slider label="Context messages" value={c.contextMessages} min={5} max={100} onCommit={(v) => set({ contextMessages: v })} />
         <Slider label="Max reply tokens" value={c.maxTokens} min={50} max={1500} step={10} onCommit={(v) => set({ maxTokens: v })} />
         <div className="toggles">
+          <Switch checked={c.splitMessages} onChange={(v) => set({ splitMessages: v })} label="Split into several messages" hint="The model may send a reply as a few short messages in a row." />
+          {c.splitMessages && <Switch checked={c.autoSplit} onChange={(v) => set({ autoSplit: v })} label="Split long replies anyway" hint="Cuts a long message the model didn't split, at line breaks or sentence ends." />}
+          <Switch checked={c.allowEdits} onChange={(v) => set({ allowEdits: v })} label="Allow message edits" hint="Tells the model how to edit a message it just sent. It only does that if your prompt asks for it." />
+        </div>
+        {c.splitMessages && (
+          <>
+            <Slider label="Most messages per reply" value={c.maxParts} min={2} max={8} onCommit={(v) => set({ maxParts: v })} />
+            <Slider label="Typing speed" value={c.typingWpm} min={20} max={200} step={5} unit=" WPM" onCommit={(v) => set({ typingWpm: v })} hint="For the second message and later ones, while fake typing is on." />
+            <Slider label="Typing randomness" value={c.typingJitter} min={0} max={80} step={5} unit="%" onCommit={(v) => set({ typingJitter: v })} />
+          </>
+        )}
+        <div className="toggles">
           <Switch checked={c.typingSim} onChange={(v) => set({ typingSim: v })} label="Fake typing" hint="Shows “is typing…” for a beat before sending." />
           <Switch checked={c.replyAsReply} onChange={(v) => set({ replyAsReply: v })} label="Send as a reply" hint="Uses Discord's reply arrow on the message that triggered it." />
           <Switch checked={c.ignoreBots} onChange={(v) => set({ ignoreBots: v })} label="Ignore bots" />

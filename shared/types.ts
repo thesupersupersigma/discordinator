@@ -27,6 +27,8 @@ export interface RunSummary {
   people: number; // pinged it, replied to it or DMed it
   repeatPeople: number; // did so more than once
   repliesToIt: number;
+  partsPerReply: number | null; // average, counting what was really sent
+  multiPartShare: number | null; // 0-1
   suspicion: Record<SuspicionLevel, number>;
   firstMs: Record<SuspicionLevel | "pause", number | null>; // since the run started
   suspicionByDay: Record<string, Record<SuspicionLevel, number>>;

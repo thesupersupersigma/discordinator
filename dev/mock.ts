@@ -83,6 +83,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
       return new Response(null, { status: 204 });
     }
     if (chan && init?.method === "PATCH") {
+      if (process.env.MOCK_429) return j({ retry_after: 0.1 }, 429);
       if (process.env.MOCK_PATCH_FAIL) return j({ message: "Unknown Message" }, 404);
       const msg = history.find((m) => p.endsWith(`/${m.id}`));
       const body = JSON.parse(init.body);

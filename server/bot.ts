@@ -771,6 +771,7 @@ export class Engine {
     const startedAt = Date.now();
     const burstId = crypto.randomUUID();
     const count = left.length;
+    let last = startedAt; // when the part before went out
     try {
       for (let n = 1; n <= count; n++) {
         const cfg = this.getCfg();
@@ -785,7 +786,8 @@ export class Engine {
         this.lastSend.set(w.id, Date.now());
         this.log("out", `${channelLabel(w)} — you${count > 1 ? ` (${n}/${count})` : ""}: ${text}`);
         const { to: _to, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
-        this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: n === 1 ? replyTo : null, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
+        this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: n === 1 ? replyTo : null, latencyMs: triggeredAt && Date.now() - triggeredAt, burstId, partIndex: n, partCount: count, delayMs: Date.now() - last, ...rest }, prompt);
+        last = Date.now();
         this.pushLive();
         if (!edit || !sent) continue;
         const sentAt = Date.now();

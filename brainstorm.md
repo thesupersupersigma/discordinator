@@ -366,6 +366,33 @@ especially voice messages. `prompts/03_media.md`.**
   *available* (toggle, default on); whether to use it is up to Super's system
   prompt. Incoming edits from others (`MESSAGE_UPDATE`) update the context.
 
+### 1.19 Task 04 built: how A–D work — 2026-12-01
+- **Separator: a line with only `|||`** (`split.ts`). Nothing to close, so an answer cut off by max tokens
+  is just shorter (unlike `<msg>…</msg>`), it can't clash with the `<reply>` tags, and Discord's
+  spoilers use two pipes, never three. Also accepted: inline, fullwidth, quoted, bold, fenced, or
+  named ("[separator]"). Not in code, quotes, or a line that talks about separators.
+  - "?", "..." and ":/" are real messages and stay; only formatting leftovers are dropped.
+  - Auto-split only ever cuts at whitespace, so URLs, mentions and emoji can't break. Only for
+    answers over 160 characters.
+  - The filter and leak check also read the parts joined with nothing and with a space. With very short
+    blocked words that can catch two innocent neighbours ("was" + "sure").
+- **Edit marker: `<edit>new text</edit>` after a message.** Same kind of tag as `<reply>`, needs no
+  message number, and is one piece, so a separator inside it can't split it. The edit happens 2–8 s
+  after its message and before the next one. Pointing at an earlier message isn't supported.
+  - "Only do this if your instructions above ask for it" is all the model is told. The default prompt
+    also says "One message only", which is Super's wording and was left alone.
+  - Edits are checked against what's in the channel at that moment, so a slur can't be put together out of
+    edits. A blocked edit is skipped without a retry. The AI tag survives an edit of the last part.
+- **Bursts.** One burst at a time per channel, also drafts sent by hand. ■ stops bursts started
+  with ⚡ and hand-sent drafts too, and ■ ▶ in quick succession doesn't bring one back. Typing time
+  is capped at 60 s per message. An error or stop mid-burst of a draft brings back only what wasn't sent.
+  - The AI tag is added when a draft is sent (always the last part), so it's no longer in the draft's text box.
+- **Incoming edits.** Only text changes of the last 500 messages count (link previews and pins send the
+  same event). A crisis message that's edited away still holds the reply, and so does one edited into a
+  crisis while the reply is being written. Edits never trigger a reply; a reworded bot question counts once.
+- **Runs.** `message_out` has `burstId`, `partIndex` (from 1), `partCount`, `delayMs`. "Parts per reply"
+  counts what was really sent. Exports without text also leave out an edit's before/after.
+
 ### 1.18 Task 05 scope: any provider from a dropdown — 2026-12-01
 **Decision (Super): the provider picker becomes a dropdown with every major
 API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
@@ -518,6 +545,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (later, 2)**: Task 04 built (1.19): replies as several messages, model-driven edits,
+  incoming edits. Tested against the mock and in a browser only, not real Discord or real models.
 
 - **2026-12-01**: Task 04 gains model-driven message edits; Task 05 written
   (1.18: provider dropdown, any provider). No model is forced.

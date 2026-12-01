@@ -185,6 +185,8 @@ function Summary({ s }: { s: RunSummary }) {
   const rows: [string, string | number][] = [
     ["Length", ago(s.lengthMs)],
     ["Messages received / sent", `${s.messagesIn} / ${s.messagesOut}`],
+    ["Messages per reply, on average", s.partsPerReply?.toFixed(1) ?? "-"],
+    ["Replies with several messages", s.multiPartShare === null ? "-" : `${Math.round(s.multiPartShare * 100)}%`],
     ["People who talked to it", s.people],
     ["…more than once", s.repeatPeople],
     ["Replies to its messages", s.repliesToIt],

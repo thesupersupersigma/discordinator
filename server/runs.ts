@@ -56,7 +56,9 @@ export class Tally {
   timeline: TimelineItem[] = [];
   private run: RunFile;
   private people = new Map<string, number>(); // user → messages aimed at the account
-  private s: Omit<RunSummary, "lengthMs" | "people" | "repeatPeople">;
+  private replies = 0;
+  private multiPart = 0;
+  private s: Omit<RunSummary, "lengthMs" | "people" | "repeatPeople" | "partsPerReply" | "multiPartShare">;
 
   constructor(run: RunFile) {
     this.run = run;
@@ -72,6 +74,8 @@ export class Tally {
       if (e.replyTo?.userId === this.run.account.id) s.repliesToIt++;
     } else if (e.type === "message_out") {
       s.messagesOut++;
+      if ((e.partIndex ?? 1) === 1) this.replies++;
+      if (e.partIndex === 2) this.multiPart++;
     } else if (e.type === "suspicion") {
       const level = e.level as SuspicionLevel;
       s.suspicion[level]++;
@@ -89,7 +93,7 @@ export class Tally {
 
   summary(): RunSummary {
     const counts = [...this.people.values()];
-    return { ...this.s, lengthMs: (this.run.endedAt ?? Date.now()) - this.run.startedAt, people: counts.length, repeatPeople: counts.filter((n) => n > 1).length };
+    return { ...this.s, lengthMs: (this.run.endedAt ?? Date.now()) - this.run.startedAt, people: counts.length, repeatPeople: counts.filter((n) => n > 1).length, partsPerReply: this.replies ? this.s.messagesOut / this.replies : null, multiPartShare: this.replies ? this.multiPart / this.replies : null };
   }
 }
 
