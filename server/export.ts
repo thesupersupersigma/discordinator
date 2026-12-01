@@ -53,7 +53,7 @@ export function anonymizer(run: RunFile, events: RunEvent[]) {
     if (!v || typeof v !== "object") return v;
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v)) {
-      if (k === "names" || (k === "content" && !withText)) continue;
+      if (k === "names" || (["content", "before", "after"].includes(k) && !withText)) continue;
       if (k === "runId") out[k] = x;
       else if (k === "channelId") out.channel = x === null ? null : (channels.get(x) ?? (channels.set(x, `Channel ${channels.size + 1}`), channels.get(x)));
       else if (k === "authorId" || k === "userId") Object.assign(out, { user: labelOf(x), userHash: x === run.account.id ? "AI" : hash(x) });

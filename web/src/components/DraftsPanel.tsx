@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown, ArrowUp, CornerDownRight, PencilLine, Plus, Send, Trash2, X } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { Fragment, useState, type KeyboardEvent } from "react";
 import type { Draft, Part } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { Button, useAction } from "./ui.tsx";
@@ -40,7 +40,8 @@ function DraftCard({ d, tag }: { d: Draft; tag: string }) {
         </div>
       )}
       {parts.map((p, i) => (
-        <div key={p.key} className="draft-part">
+        <Fragment key={p.key}>
+        <div className="draft-part">
           <textarea aria-label={`Message ${i + 1}`} value={p.text} onChange={(e) => change(i, { text: e.target.value })} rows={Math.min(6, Math.max(parts.length > 1 ? 1 : 2, Math.ceil(p.text.length / 60), p.text.split("\n").length))} onKeyDown={onKeyDown} />
           {parts.length > 1 && (
             <div className="draft-part-tools">
@@ -50,6 +51,16 @@ function DraftCard({ d, tag }: { d: Draft; tag: string }) {
             </div>
           )}
         </div>
+        {p.edit !== null && (
+          <div className="draft-part draft-edit">
+            <span className="hint">→ edits to:</span>
+            <textarea aria-label={`Message ${i + 1} is edited to`} value={p.edit} rows={1} onChange={(e) => change(i, { edit: e.target.value })} onKeyDown={onKeyDown} />
+            <div className="draft-part-tools">
+              <button className="link" title="Don't edit it" aria-label={`Don't edit message ${i + 1}`} onClick={() => change(i, { edit: null })}><X size={14} /></button>
+            </div>
+          </div>
+        )}
+        </Fragment>
       ))}
       <button className="link draft-add" disabled={parts.length >= 20} onClick={() => setParts([...parts, { text: "", edit: null, key: crypto.randomUUID() }])}>
         <Plus size={13} /> add a message

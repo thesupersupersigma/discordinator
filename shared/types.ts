@@ -9,7 +9,7 @@ export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 // ---------- experiment runs ----------
 export type SuspicionLevel = "hint" | "question" | "accusation" | "probe";
 export type EventType =
-  | "message_in" | "message_out" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end";
+  | "message_in" | "message_in_edit" | "message_out" | "message_edit" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end";
 
 export interface RunInfo {
   id: string;

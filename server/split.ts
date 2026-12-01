@@ -1,4 +1,5 @@
-// One model answer → several Discord messages. The model puts a line with only ||| between two of them.
+// One model answer → several Discord messages. The model puts a line with only ||| between two of them,
+// and <edit>new text</edit> after one it wants to edit once it's sent.
 import type { Part } from "../shared/types.ts";
 
 export interface SplitOpts {
@@ -11,6 +12,10 @@ export interface SplitOpts {
 export const splitNote = (max: number) => `
 
 You may send your reply as up to ${max} short messages in a row, the way people type in chat. Mostly 1 or 2, and never split just to split. Put a line with only ||| between two messages (also inside a <reply> block). Don't number them and don't talk about the separator.`;
+
+export const EDIT_NOTE = `
+
+You can edit a message you just sent by writing <edit>new text</edit> right after it: the message is sent first, then changed to the new text. Only do this if your instructions above ask for it.`;
 
 export const isSkip = (s: string) => !s.trim() || /^SKIP\.?$/i.test(s.trim());
 
@@ -37,27 +42,52 @@ function cutAtSeparators(text: string) {
   return s.replace(INLINE_SEP, (sep, at: number) => (inside(at) || ABOUT_IT.test(line(at)) ? sep : CUT)).split(CUT);
 }
 
+const EDIT = /<\s*edit\s*>((?:(?!<\s*edit\s*>)[\s\S])*?)<\s*\/\s*edit\s*>/gi;
+const EDIT_LEFT = /\uE000(\d+)\uE001|<\s*edit\s*>([\s\S]*)$/gi; // one that was set aside, or never closed
+const EDIT_TAG = /<\s*\/?\s*edit\s*>/gi;
+
 /** `tidy` cleans up a single message. */
 export function parseParts(raw: string, o: SplitOpts, tidy = (s: string) => s.trim()): Part[] {
-  const s = raw.replace(/[-]/g, "").replace(/\r\n/g, "\n").trim();
-  let parts: Part[] = (o.split ? cutAtSeparators(s) : [s]).map((chunk) => ({ text: chunk.trim(), edit: null }));
+  const edits: string[] = [];
+  const s = raw
+    .replace(/[\uE000-\uE002]/g, "")
+    .replace(/\r\n/g, "\n")
+    .trim() // edits are set aside first, so that a separator inside one doesn't split it; what comes after one is the next message
+    .replace(EDIT, (_, text: string) => `\uE000${edits.push(cutAtSeparators(text).map((t) => t.trim()).filter(Boolean).join("\n")) - 1}\uE001${o.split ? CUT : ""}`);
+
+  let parts: Part[] = [];
+  for (const chunk of o.split ? cutAtSeparators(s) : [s]) {
+    let edit: string | null = null;
+    const text = chunk
+      .replace(EDIT_LEFT, (_, n?: string, open?: string) => {
+        edit ??= (n ? edits[Number(n)] : open!.replace(/\uE000\d+\uE001/g, "")).trim() || null;
+        return "";
+      })
+      .replace(EDIT_TAG, "")
+      .trim();
+    if (/\uE001\s*\S/.test(chunk)) edit = null; // splitting is off and there's text after it: it can't be the whole message's
+    const before = parts.at(-1);
+    if (text) parts.push({ text, edit });
+    else if (edit && before) before.edit ??= edit;
+    else if (edit) parts.push({ text: edit, edit: null });
+  }
 
   const real = (p: Part) => !isSkip(p.text) && !JUNK.test(p.text);
-  if (parts.length > 1) {
+  const each = (fn: (s: string) => string) => parts.map((p) => ({ text: fn(p.text), edit: p.edit && fn(p.edit) }));
+  const several = parts.length > 1;
+  if (several) {
     parts = parts.filter(real);
-    if (parts.length > 1 && parts.every((p, i) => Number(NUMBERED.exec(p.text)?.slice(1).find(Boolean)) === i + 1)) {
-      parts = parts.map((p) => ({ ...p, text: p.text.replace(NUMBERED, "") }));
-    }
-    parts = parts.map((p) => ({ ...p, text: tidy(p.text) })).filter(real);
-    if (parts.length > o.max) {
-      const rest = parts.splice(o.max - 1);
-      parts.push({ text: rest.map((p) => p.text).join("\n"), edit: null });
-    }
-    return parts;
+    if (parts.length > 1 && parts.every((p, i) => Number(NUMBERED.exec(p.text)?.slice(1).find(Boolean)) === i + 1)) parts = each((t) => t.replace(NUMBERED, ""));
   }
-  parts = parts.map((p) => ({ ...p, text: tidy(p.text) })).filter((p) => !isSkip(p.text));
+  parts = each(tidy).filter((p) => (several ? real(p) : !isSkip(p.text)));
+  if (parts.length > o.max) {
+    const rest = parts.splice(o.max - 1);
+    const edit = rest.some((p) => p.edit) ? rest.map((p) => p.edit ?? p.text).join("\n") : null;
+    parts.push({ text: rest.map((p) => p.text).join("\n"), edit });
+  }
+  parts = parts.map((p) => ({ text: p.text, edit: o.edits && p.edit && p.edit !== p.text ? p.edit : null }));
   const [only] = parts;
-  return o.split && o.auto && only?.text.length > AUTO_OVER ? autoSplit(only.text, o.max).map((text) => ({ text, edit: null })) : parts;
+  return o.split && o.auto && !several && only && !only.edit && only.text.length > AUTO_OVER ? autoSplit(only.text, o.max).map((text) => ({ text, edit: null })) : parts;
 }
 
 const AUTO_OVER = 160; // characters

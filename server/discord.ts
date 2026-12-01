@@ -96,6 +96,7 @@ interface GatewayPacket {
  * Events:
  *  "status"  (state: "connecting" | "ready" | "resumed" | "reconnecting" | "closed")
  *  "message" (DMessage)
+ *  "edit"    (DMessage, only the fields Discord sent)
  *  "fatal"   (Error)   token rejected etc; client stops reconnecting
  */
 export class DiscordClient extends EventEmitter {
@@ -158,6 +159,10 @@ export class DiscordClient extends EventEmitter {
         ? { message_reference: { message_id: replyTo.messageId, channel_id: channelId, ...(replyTo.guildId ? { guild_id: replyTo.guildId } : {}), fail_if_not_exists: false } }
         : {}),
     }, 0, maySend);
+  }
+
+  edit(channelId: string, messageId: string, content: string, maySend?: () => boolean) {
+    return this.rest<DMessage>("PATCH", `/channels/${channelId}/messages/${messageId}`, { content, allowed_mentions: { parse: [], replied_user: true } }, 0, maySend);
   }
 
   // ---------- Gateway ----------
@@ -262,6 +267,8 @@ export class DiscordClient extends EventEmitter {
       this.emit("status", "resumed");
     } else if (t === "MESSAGE_CREATE") {
       this.emit("message", d as DMessage);
+    } else if (t === "MESSAGE_UPDATE") {
+      this.emit("edit", d as DMessage);
     }
   }
 

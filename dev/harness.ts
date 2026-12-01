@@ -29,6 +29,7 @@ export let runs: InstanceType<typeof RunLog>;
 export const client = new DiscordClient("good-token");
 await client.login();
 client.on("message", (m) => void engine.onMessage(m));
+client.on("edit", (m) => engine.onEdit(m));
 await new Promise<void>((r) => client.on("status", (s) => s === "ready" && r()));
 
 export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; patched: any[]; typing: number[]; promptCount: number; lastPrompt: any; stt: any[]; captions: any[]; downloads: string[] };
@@ -53,6 +54,7 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs, (c) => { cfg = c; });
   engine.batchGapMs = () => 60;
   engine.partGapMs = () => 60;
+  engine.editDelayMs = () => 300;
   engine.running = true;
   const before = await mock();
   try {

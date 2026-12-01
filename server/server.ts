@@ -105,6 +105,7 @@ async function connectDiscord() {
     } else if (s === "reconnecting") engine.log("warn", "gateway dropped, reconnecting…");
   });
   client.on("message", (m) => void engine.onMessage(m));
+  client.on("edit", (m) => engine.onEdit(m));
   client.on("fatal", (e: Error) => {
     engine.running = false;
     engine.log("error", e.message);

@@ -255,6 +255,8 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .draft textarea { font-family: var(--font); font-size: 14px; }
 .draft-part { display: flex; gap: 6px; align-items: flex-start; }
 .draft-part textarea { flex: 1; min-width: 0; }
+.draft-edit { padding-left: 12px; }
+.draft-edit .hint { padding-top: 8px; white-space: nowrap; }
 .draft-part-tools { display: flex; padding-top: 6px; }
 .draft-part-tools .link, .draft-add { min-height: 24px; min-width: 24px; justify-content: center; }
 .draft .link:disabled { opacity: 0.35; cursor: default; }

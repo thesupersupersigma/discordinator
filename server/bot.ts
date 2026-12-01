@@ -5,7 +5,7 @@ import { allNames, displayName, type DiscordClient, type DMessage } from "./disc
 import { checkBurst, checkText, maskForLog, parseBlockedWords } from "./filter.ts";
 import { crisisTopic, hideAges, minorSignal } from "./detectors.ts";
 import { clock, itemsOf, Media, type MediaItem } from "./media.ts";
-import { isSkip, parseParts, splitNote } from "./split.ts";
+import { EDIT_NOTE, isSkip, parseParts, splitNote } from "./split.ts";
 import { classify, DEFLECT, leaksPrompt, pressing, type Suspect } from "./suspicion.ts";
 import { effectivePrompt, type RunLog } from "./runs.ts";
 
@@ -93,7 +93,7 @@ function checkParts(v: unknown): Part[] {
   };
   const parts = v.map((p) => ({ text: text(p?.text), edit: p?.edit ? text(p.edit) || null : null })).filter((p) => p.text);
   if (!parts.length) throw new Error("The draft is empty");
-  return parts;
+  return parts.map((p) => ({ text: p.text, edit: p.edit === p.text ? null : p.edit }));
 }
 
 /** How a message came to be; logged with it when it's finally sent. */
@@ -113,6 +113,7 @@ const namesIt = (text: string, names: string[]) => names.some((n) => new RegExp(
 export class Engine {
   drafts = new Map<string, Draft>();
   batchGapMs = () => 1500 + Math.random() * 2500; // tests shorten it
+  editDelayMs = () => 2000 + Math.random() * 6000;
   partGapMs = () => 400 + Math.random() * 2100; // between the messages of one reply
   /** How long a message takes to type. Capped, so that a long one can't block the channel for minutes. */
   typingMs = (chars: number) => {
@@ -129,6 +130,8 @@ export class Engine {
   private waiting = new Map<string, () => void>(); // channel → cut its cooldown wait short
   private origins = new Map<string, Origin>(); // draft id → origin
   private receivedAt = new WeakMap<DMessage, number>();
+  private seen = new Map<string, DMessage>(); // other people's latest messages, the same objects as in the queue: an edit changes those too
+  private wasCrisis = new Set<string>(); // ids of messages that were about a crisis before they were edited
   private inflight = new Set<{ channelId: string; ctrl: AbortController }>(); // generations and sends; aborted ones never reach Discord
   private suspects = new Map<string, Suspect[]>(); // per channel, since the last resume
   private lastAuthor = new Map<string, string>(); // per channel
@@ -422,6 +425,8 @@ export class Engine {
     if (this.people.size > 25) this.people.delete(this.people.keys().next().value!);
     const at = Date.now();
     this.receivedAt.set(m, at);
+    this.seen.set(m.id, m); // shortcut: edits of messages older than the last 500, or from before a restart, aren't logged (the model sees them anyway)
+    if (this.seen.size > 500) this.seen.delete(this.seen.keys().next().value!);
     if (itemsOf(m).some((i) => i.kind === "voice")) {
       await this.hear(w, m);
       cfg = this.getCfg(); // may have changed meanwhile
@@ -475,6 +480,29 @@ export class Engine {
     } else {
       await this.work(w, () => this.respond(w, [m]));
     }
+  }
+
+  /** Gateway MESSAGE_UPDATE handler. Also comes for link previews and pins, without new text. Never triggers a reply. */
+  onEdit(m: DMessage) {
+    const w = this.watched(m.channel_id);
+    const me = this.getDc()?.user;
+    const old = this.seen.get(m.id);
+    if (!w || !me || !old || typeof m.content !== "string" || m.content === old.content) return;
+    const before = this.text(old);
+    if (inCrisis(before)) this.wasCrisis.add(m.id); // editing it away doesn't undo it
+    old.content = m.content;
+    old.mentions = m.mentions ?? old.mentions;
+    const text = this.text(old);
+    const who = displayName(old.author);
+    this.log("in", `${channelLabel(w)} — ${who} edited: ${text || "(empty)"}`);
+    const minor = minorSignal(text);
+    this.runs.event("message_in_edit", w.id, { messageId: m.id, authorId: old.author.id, names: allNames(old.author, old.member), content: minor ? "[hidden: says they're under 18]" : text });
+    if (minor && !minorSignal(before) && this.getCfg().detectMinors) this.guardrail("minor", w, old, `${who} says they're under 18`, false);
+    const names = allNames(me);
+    const aimed = !old.guild_id || old.referenced_message?.author?.id === me.id || (old.mentions ?? []).some((u) => u.id === me.id);
+    const level = (t: string) => (aimed || namesIt(t, names) ? classify(t, names, this.getCfg().suspicionKeywords)?.level : undefined);
+    if (level(text) !== level(before)) this.trackSuspicion(w, old, aimed); // a reworded question counts once
+    this.pushLive();
   }
 
   /** "Reply now" button: answer whoever is waiting, or else the latest message, regardless of trigger rules and cooldown. */
@@ -591,8 +619,15 @@ export class Engine {
       ].join("\n");
       if (triggers && triggers.length > 1) this.log("ai", `answering ${[...new Set(triggers.map((t) => displayName(t.author)))].join(" + ")} together`);
 
-      const crisis = new Set(all.filter((t) => answering(t).some((m) => inCrisis(this.text(m)))));
-      for (const t of crisis) this.guardrail("crisis", w, t, `possible crisis message from ${displayName(t.author)}: the AI's reply waits for you in Drafts`);
+      const crisis = new Set<DMessage>();
+      /** Asked again once the reply is written: it may have been edited meanwhile. */
+      const checkCrisis = (t: DMessage) => {
+        if (crisis.has(t) || !answering(t).some((m) => inCrisis(this.text(this.seen.get(m.id) ?? m)) || this.wasCrisis.has(m.id))) return crisis.has(t);
+        crisis.add(t);
+        this.guardrail("crisis", w, t, `possible crisis message from ${displayName(t.author)}: the AI's reply waits for you in Drafts`);
+        return true;
+      };
+      all.forEach(checkCrisis);
       const agesHidden = all.flatMap(answering).some((m) => minorSignal(this.text(m)));
       const suspicious = all.flatMap(answering).some((m) => (classify(this.text(m), allNames(me))?.level ?? "hint") !== "hint");
       if (suspicious) this.log("ai", "someone's asking about it being an AI: deflecting");
@@ -610,7 +645,7 @@ export class Engine {
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
-        const system = fill(prompt) + guard + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + extraNudge + (suspicious ? DEFLECT : "");
+        const system = fill(prompt) + guard + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
           return complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
@@ -651,8 +686,17 @@ export class Engine {
           if (check.blocked) this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${masked}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
           if (check.blocked && attempt === 2) this.guardrail("filter", w, to, "the filter dropped an AI reply twice, nothing was sent", false);
           else if (check.blocked) this.runs.event("guardrail", w.id, { guardrail: "filter" });
-          const leak = (suspicious || pictures.length > 0) && leaksPrompt(all, system);
+          const leaks = (list: string[]) => (suspicious || pictures.length > 0) && leaksPrompt(list.join(" "), system);
+          const leak = leaks(texts);
           if (leak) this.log("warn", `the AI's reply repeats its instructions${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
+          const now = [...texts]; // what's in the channel as the edits come in
+          for (const [n, p] of parts.entries()) {
+            if (p.edit && (checkBurst([p.edit], filterOpts).blocked || checkBurst(now.with(n, p.edit), filterOpts).blocked || leaks([p.edit]) || leaks(now.with(n, p.edit)))) {
+              if (!check.blocked && !leak) this.log("warn", `skipped an edit of part ${n + 1}/${parts.length}: it has a blocked word or repeats the instructions`);
+              p.edit = null;
+            }
+            now[n] = p.edit ?? p.text;
+          }
           return !check.blocked && !leak;
         });
         if (!drafted.length) this.log("ai", `model chose to stay quiet (SKIP)`);
@@ -667,7 +711,7 @@ export class Engine {
           this.log("info", "dropped a reply to someone on your kill list");
           continue;
         }
-        const held = from.some((m) => crisis.has(m));
+        const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
         const origin: Origin = { to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
@@ -725,11 +769,14 @@ export class Engine {
     if (!dc) throw new Error("Not connected to Discord");
     const go = () => maySend() && this.getDc() === dc;
     const startedAt = Date.now();
+    const burstId = crypto.randomUUID();
     const count = left.length;
     try {
       for (let n = 1; n <= count; n++) {
         const cfg = this.getCfg();
-        const text = n === count ? withTag(left[0].text, cfg) : left[0].text;
+        const { edit, text: plain } = left[0];
+        const tagged = (s: string) => (n === count ? withTag(s, cfg) : s);
+        const text = tagged(plain);
         await this.hold(n > 1 ? this.partGapMs() : 0, go);
         if (cfg.typingSim) await this.type(dc, w.id, n > 1 ? this.typingMs(text.length) : Math.min(1200 + text.length * 45, 8000), go);
         const sent = await dc.send(w.id, text, n === 1 && replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined, go);
@@ -740,6 +787,18 @@ export class Engine {
         const { to: _to, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
         this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: n === 1 ? replyTo : null, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
         this.pushLive();
+        if (!edit || !sent) continue;
+        const sentAt = Date.now();
+        try {
+          await this.hold(this.editDelayMs(), go);
+          await dc.edit(w.id, sent.id, tagged(edit), go);
+          const delayMs = Date.now() - sentAt;
+          this.log("info", `edited part ${n}/${count} (+${(delayMs / 1000).toFixed(1)} s): ${tagged(edit)}`);
+          const [before, after] = [text, tagged(edit)].map((s) => (agesHidden ? hideAges(s) : s));
+          this.runs.event("message_edit", w.id, { messageId: sent.id, burstId, partIndex: n, partCount: count, before, after, delayMs });
+        } catch (e) {
+          this.log(go() ? "warn" : "info", go() ? `couldn't edit part ${n}/${count}: ${(e as Error).message}` : `edit cancelled: part ${n}/${count} stays as it was sent`);
+        }
       }
     } finally {
       const out = count - left.length;
