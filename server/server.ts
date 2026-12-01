@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { complete, listModels, PROVIDERS } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
-import type { AppState, ProviderId } from "../shared/types.ts";
+import type { Alert, AppState, ProviderId } from "../shared/types.ts";
 import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
+import { notify } from "./notify.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 
 // ---------- CLI ----------
@@ -56,7 +57,13 @@ function broadcast(event: string, data: unknown) {
 }
 
 const runs: RunLog = new RunLog((text) => engine.log("error", text));
-const engine: Engine = new Engine(() => cfg, () => dc, broadcast, runs);
+const engine: Engine = new Engine(() => cfg, () => dc, (event, data) => {
+  broadcast(event, data);
+  if (event === "alert") notify((data as Alert).kind);
+}, runs, (next) => {
+  setCfg(next);
+  broadcast("state", state());
+});
 const resumedRun = runs.resume();
 if (resumedRun) engine.log("info", `run "${resumedRun}" is still active`);
 
@@ -264,6 +271,16 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["GET", /^\/api\/runs\/([\w-]+)\/summary$/, (_q, res, [id]) => json(res, 200, tallyRun(readRun(id)).summary())],
+
+  ["POST", /^\/api\/alerts\/([\w-]+)\/(dismiss|takeover|resume)$/, (_q, res, [id, action]) => {
+    engine.handleAlert(id, action as "dismiss" | "takeover" | "resume");
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/resume-channel$/, async (req, res) => {
+    engine.resumeChannel(String((await readBody(req)).channelId));
+    json(res, 200, state());
+  }],
 
   ["POST", /^\/api\/reply-now$/, async (req, res) => {
     const { channelId } = await readBody(req);

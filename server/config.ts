@@ -32,6 +32,11 @@ export const DEFAULTS: Config = {
   saveSecrets: false,
   slurFilter: true,
   blockedWords: "",
+  suspicionKeywords: "",
+  pressRepeat: 2,
+  pressPeople: 2,
+  pressWindowMin: 10,
+  stoppedChannels: {},
   watched: [],
 };
 
@@ -92,6 +97,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "systemPrompt":
       case "aiTag":
       case "blockedWords":
+      case "suspicionKeywords":
         if (typeof v === "string") next[k] = v;
         break;
       case "systemPrompts": // merged: only the models in the patch change; null = back to the default
@@ -119,6 +125,13 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
       case "maxTokens":
         next.maxTokens = num(v, 16, 8000, cfg.maxTokens);
+        break;
+      case "pressRepeat":
+      case "pressPeople":
+        next[k] = Math.round(num(v, 1, 20, cfg[k]));
+        break;
+      case "pressWindowMin":
+        next.pressWindowMin = num(v, 1, 1440, cfg.pressWindowMin);
         break;
       case "typingSim":
       case "replyAsReply":

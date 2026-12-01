@@ -3,6 +3,7 @@
 export type ProviderId = "anthropic" | "silk";
 export type TriggerMode = "mention" | "all" | "manual";
 export type SendMode = "auto" | "draft";
+export type StopReason = "pause" | "takeover"; // people pressed it | the owner took over
 export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 
 // ---------- experiment runs ----------
@@ -47,6 +48,18 @@ export interface LiveRun extends RunInfo {
 /** Everything that changes with each message; pushed as one SSE event. */
 export interface Live {
   run: LiveRun | null;
+  alerts: Alert[];
+}
+
+/** Needs the owner's eyes. Kept in memory only. */
+export interface Alert {
+  id: string;
+  t: number;
+  kind: "pressing";
+  channelId: string;
+  channelLabel: string;
+  reason: string;
+  messages: { author: string; text: string }[];
 }
 
 export interface WatchedChannel {
@@ -78,6 +91,11 @@ export interface Config {
   saveSecrets: boolean;
   slurFilter: boolean; // block the n-word (and dodges of it) in AI output
   blockedWords: string; // extra blocked words, one per line or comma-separated
+  suspicionKeywords: string; // extra words that count as a hint, one per line or comma-separated
+  pressRepeat: number; // one person bringing up bot/AI this many times → pause + alert
+  pressPeople: number; // …or this many different people…
+  pressWindowMin: number; // …within this many minutes
+  stoppedChannels: Record<string, StopReason>; // channel id → why the AI stays out of it
   watched: WatchedChannel[];
 }
 

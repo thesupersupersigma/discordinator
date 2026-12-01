@@ -88,7 +88,8 @@ export class DiscordClient extends EventEmitter {
   }
 
   // ---------- REST ----------
-  async rest<T>(method: string, path: string, body?: unknown, attempt = 0): Promise<T> {
+  async rest<T>(method: string, path: string, body?: unknown, attempt = 0, maySend: () => boolean = () => true): Promise<T> {
+    if (!maySend()) throw new Error("Stopped before sending"); // also after waiting out a rate limit
     const headers: Record<string, string> = { Authorization: this.token, "User-Agent": UA };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -96,7 +97,7 @@ export class DiscordClient extends EventEmitter {
     if (res.status === 429 && attempt < 4) {
       const j = (await res.json().catch(() => ({}))) as { retry_after?: number };
       await sleep((j.retry_after ?? 1) * 1000 + 250);
-      return this.rest<T>(method, path, body, attempt + 1);
+      return this.rest<T>(method, path, body, attempt + 1, maySend);
     }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
@@ -119,7 +120,7 @@ export class DiscordClient extends EventEmitter {
     this.rest<DMessage[]>("GET", `/channels/${channelId}/messages?limit=${Math.min(100, Math.max(1, limit))}`);
   typing = (channelId: string) => this.rest<void>("POST", `/channels/${channelId}/typing`);
 
-  send(channelId: string, content: string, replyTo?: { messageId: string; guildId: string | null }) {
+  send(channelId: string, content: string, replyTo?: { messageId: string; guildId: string | null }, maySend?: () => boolean) {
     return this.rest<DMessage>("POST", `/channels/${channelId}/messages`, {
       content,
       nonce: String(BigInt(Date.now() - 1420070400000) << 22n),
@@ -129,7 +130,7 @@ export class DiscordClient extends EventEmitter {
       ...(replyTo
         ? { message_reference: { message_id: replyTo.messageId, channel_id: channelId, ...(replyTo.guildId ? { guild_id: replyTo.guildId } : {}), fail_if_not_exists: false } }
         : {}),
-    });
+    }, 0, maySend);
   }
 
   // ---------- Gateway ----------

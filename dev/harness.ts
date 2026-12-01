@@ -48,7 +48,7 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   process.env.MOCK_DELAY_MS = "150";
   for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_429"]) delete process.env[k];
   runs = new RunLog((text) => assert.fail(text));
-  engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs);
+  engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs, (c) => { cfg = c; });
   engine.batchGapMs = () => 60;
   engine.running = true;
   const before = await mock();

@@ -42,7 +42,7 @@ await test("direct triggers ignore reply chance, in both modes; other messages r
 });
 
 await test("the default batch gap looks human", {}, async () => {
-  const gaps = Array.from({ length: 200 }, () => new Engine(() => cfg, () => client, () => {}, runs).batchGapMs());
+  const gaps = Array.from({ length: 200 }, () => new Engine(() => cfg, () => client, () => {}, runs, () => {}).batchGapMs());
   assert.ok(gaps.every((g) => g >= 1500 && g <= 4000));
 });
 
@@ -130,6 +130,21 @@ await test("stop drops the queue and anything not sent yet", { cooldownSec: 0.3 
   engine.running = false; // mid-generation
   await sleep(400);
   assert.equal((await t.sent()).length, 1);
+  cfg.typingSim = true;
+  await fire("carl", "four");
+  await sleep(400);
+  engine.running = false; // mid-typing
+  await sleep(2200);
+  assert.equal((await t.sent()).length, 1);
+});
+
+await test("a draft that fails to send comes back with the owner's edits", { sendMode: "draft" }, async () => {
+  await fire("bob", "one");
+  await until("draft", () => engine.drafts.size === 1);
+  process.env.MOCK_429 = "1";
+  const [id] = engine.drafts.keys();
+  await assert.rejects(engine.sendDraft(id, "my own words"));
+  assert.equal(engine.drafts.get(id)!.content, "my own words");
 });
 
 await test("a blocked reply never leaves, even in the multi-reply path", {}, async (t) => {
