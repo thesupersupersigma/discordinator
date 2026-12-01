@@ -27,7 +27,8 @@
 // Running on "this PC": LM Studio (:1234), Ollama (:11434) and whisper.cpp (:8080); every other local port refuses. Tests
 // change that with globalThis.__up, and __lan (hosts that are another PC). MOCK_OLLAMA_OLD=1 → Ollama only has /api/tags. No real local server is ever contacted.
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROVIDERS } from "../server/providers.ts";
 
@@ -36,8 +37,13 @@ for (const k of Object.keys(process.env)) if (/_API_KEY$|^DISCORD_TOKEN$/i.test(
 process.env.DMCP_CONFIG ??= join(tmpdir(), "dmcp-mock-config.json");
 process.env.DMCP_DATA ??= join(tmpdir(), "dmcp-mock-data");
 
-const realFetch = globalThis.fetch;
+// This PC's addresses, so that nothing depends on the real one's. Tests set others.
 const G = globalThis as any;
+G.__own = ["127.0.0.1", "::1"];
+os.networkInterfaces = () => ({ fake: G.__own.map((address: string) => ({ address, family: address.includes(":") ? "IPv6" : "IPv4" })) });
+syncBuiltinESMExports();
+
+const realFetch = globalThis.fetch;
 const ME = { id: "111111111111111111", username: "thesupersupersigma", global_name: "Super", avatar: null };
 const USERS: Record<string, { id: string; username: string; global_name: string; avatar: null }> = {
   bob: { id: "222222222222222222", username: "bob", global_name: "Bob", avatar: null },

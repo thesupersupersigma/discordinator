@@ -269,7 +269,7 @@ export interface MeUser {
 
 export interface AppState {
   config: PublicConfig;
-  providers: Record<ProviderId, ProviderInfo & { ready: boolean }>; // ready = nothing it needs is missing
+  providers: Record<ProviderId, ProviderInfo & { ready: boolean; own: boolean }>; // ready = nothing it needs is missing; own = it's at one of this PC's own addresses
   user: MeUser | null;
   gateway: string;
   running: boolean;

@@ -138,7 +138,9 @@ export function loadConfig(): Config {
     Object.fromEntries(Object.entries(m ?? {}).filter((e): e is [string, string] => isProvider(e[0]) && typeof e[1] === "string" && ok(e[0], e[1])));
   cfg.providerKeys = pick(cfg.providerKeys, (_id, v) => !!v);
   cfg.plainHttp = pickPlainHttp(cfg.plainHttp);
-  cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && cleanUrl(v, cfg.plainHttp) === v);
+  // one that needs the opt-in stays without it: it may be this PC's own, once its VPN is on. Until then nothing is sent there (missing())
+  const tidy = (v: string) => cleanUrl(v, { [optInHost(v) ?? ""]: true });
+  cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && tidy(v) === v);
   cfg.providerLabels = pick(cfg.providerLabels, (id) => PROVIDERS[id].group === "custom");
   for (const k of ["provider", "visionProvider", "memProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
   if (!isProvider(cfg.sttProvider) || !PROVIDERS[cfg.sttProvider].stt) cfg.sttProvider = DEFAULTS.sttProvider;
@@ -359,7 +361,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
     }
   }
-  if (patch.plainHttp) next.providerUrls = Object.fromEntries(Object.entries(next.providerUrls).filter(([, url]) => cleanUrl(url, next.plainHttp))); // the opt-in was taken back
+  if (patch.plainHttp) next.providerUrls = Object.fromEntries(Object.entries(next.providerUrls).filter(([, url]) => cleanUrl(url, next.plainHttp) || !cleanUrl(url, cfg.plainHttp))); // the opt-in was taken back
   // a key belongs to the server it was entered for: never send it to another one
   for (const id of Object.keys(next.providerKeys)) {
     const [from, to] = [urlOf(cfg, id), urlOf(next, id)];

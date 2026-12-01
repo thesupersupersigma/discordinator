@@ -50,7 +50,8 @@ function AddressField({ state, id, set }: { state: AppState; id: ProviderId; set
       <Field label={`${p.label} address`} hint={`OpenAI-compatible. http:// works on this PC and private networks. Changing the server forgets its key.${p.group === "local" ? " Empty = the usual address." : ""} ${p.lan}`}>
         <input aria-label={`${p.label} address`} value={text} placeholder="https://… or http://localhost:8000/v1" spellCheck={false} onChange={(e) => setText(e.target.value)} />
       </Field>
-      {host && (allowed || url !== p.url) && (
+      {p.own && url === p.url && <div className="hint">This is your own PC's address, treated like localhost.</div>}
+      {host && (allowed || url !== p.url || !p.ready) && (
         <div onMouseDown={(e) => e.preventDefault() /* keeps the focus in the field, or it would be saved before the tick */}>
           <Switch
             checked={allowed}

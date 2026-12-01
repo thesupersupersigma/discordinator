@@ -2,6 +2,7 @@
 // Addresses, paths and key pages checked against the official docs (or source) on 2026-12-01, see brainstorm.md 1.20.
 
 import { BlockList, isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 import type { Config, ProviderId, ProviderInfo, ReasoningLevel } from "../shared/types.ts";
 
 const STT = "/audio/transcriptions";
@@ -111,11 +112,19 @@ export const isModelKey = (k: string) => isProvider(k.split(":")[0]) && /^[^:]+:
 const PRIVATE = new BlockList(); // it also looks inside IPv4-mapped IPv6
 for (const [net, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["100.64.0.0", 10], ["169.254.0.0", 16], ["127.0.0.0", 8]] as const) PRIVATE.addSubnet(net, bits);
 for (const [net, bits] of [["::1", 128], ["fc00::", 7], ["fe80::", 10]] as const) PRIVATE.addSubnet(net, bits, "ipv6");
+const hostOf = (u: URL) => u.hostname.replace(/^\[|\]$/g, "");
+/** One of this PC's own addresses, so it's as good as localhost. Asked every time: a VPN's address comes and goes with it. */
+export function isOwn(u: URL): boolean {
+  const own = new BlockList();
+  for (const a of Object.values(networkInterfaces()).flat()) if (a) own.addAddress(a.address, a.family === "IPv4" ? "ipv4" : "ipv6");
+  const v = isIP(hostOf(u));
+  return v !== 0 && own.check(hostOf(u), v === 4 ? "ipv4" : "ipv6");
+}
 /** This PC, the home network, or a VPN with private addresses. */
 function isPrivate(u: URL): boolean {
-  const host = u.hostname.replace(/^\[|\]$/g, "");
+  const host = hostOf(u);
   const v = isIP(host);
-  return v ? PRIVATE.check(host, v === 4 ? "ipv4" : "ipv6") : /^[^.]+$|[^.]\.(local|lan|home\.arpa|internal|ts\.net)$/.test(host);
+  return v ? PRIVATE.check(host, v === 4 ? "ipv4" : "ipv6") || isOwn(u) : /^[^.]+$|[^.]\.(local|lan|home\.arpa|internal|ts\.net)$/.test(host);
 }
 
 /** A key is sent there, so https only unless it's on a private network or the owner allowed plain http to it. Nothing but host and path: the url is shown and logged. */
@@ -154,10 +163,11 @@ export function isLocal(c: Config, id: ProviderId): boolean {
 const lanHint = (p: ProviderInfo) => `On another PC: ${p.lan ?? "make it listen on the network there, not just on localhost"}, and allow its port through Windows Firewall on that PC.`;
 /** What to check if a local server doesn't answer. */
 export const startHint = (c: Config, id: ProviderId) =>
-  ["localhost", "127.0.0.1", "[::1]"].includes(new URL(urlOf(c, id)).hostname) ? (PROVIDERS[id].hint ?? "") : lanHint(PROVIDERS[id]);
+  ["localhost", "127.0.0.1", "[::1]"].includes(new URL(urlOf(c, id)).hostname) || isOwn(new URL(urlOf(c, id))) ? (PROVIDERS[id].hint ?? "") : lanHint(PROVIDERS[id]);
 /** What it needs before it can be asked anything, or null. */
 export function missing(c: Config, id: ProviderId): string | null {
   if (!urlOf(c, id)) return `Enter the address of ${labelOf(c, id)} first`;
+  if (!cleanUrl(urlOf(c, id), c.plainHttp)) return `The address of ${labelOf(c, id)} isn't this PC's own right now (is the VPN off?), so nothing is sent there over plain http. If it's another PC's, tick “Allow plain http:// to this address” under the address field`;
   if (PROVIDERS[id].group === "cloud" && !c.providerKeys[id]) return `Add an API key for ${labelOf(c, id)} first (get one at ${PROVIDERS[id].docs})`;
   return null;
 }
@@ -165,4 +175,4 @@ export const sttReady = (c: Config) => !!c.sttModel && !missing(c, c.sttProvider
 export const timeoutMs = (c: Config, id: ProviderId, cloudMs: number) => (isLocal(c, id) ? c.localTimeoutSec * 1000 : cloudMs);
 /** The registry as the panel shows it. */
 export const providerList = (c: Config) =>
-  Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { ...p, reasoning: undefined, lan: p.group === "cloud" ? undefined : lanHint(p), label: labelOf(c, id), url: urlOf(c, id), ready: !missing(c, id) }]));
+  Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { ...p, reasoning: undefined, lan: p.group === "cloud" ? undefined : lanHint(p), label: labelOf(c, id), url: urlOf(c, id), own: !!urlOf(c, id) && isOwn(new URL(urlOf(c, id))), ready: !missing(c, id) }]));

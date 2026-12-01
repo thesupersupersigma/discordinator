@@ -20,6 +20,7 @@ const test: typeof testOn = (name, patch, fn) =>
     G.__answer = {};
     G.__clouds = [];
     G.__lan = [];
+    G.__own = ["127.0.0.1", "::1"];
     await fn(t);
   });
 const FILE = process.env.DMCP_CONFIG;
@@ -215,7 +216,7 @@ await test("old speech-to-text servers: known, custom, local, Silk, broken", {},
 });
 
 await test("hand-edited nonsense doesn't break anything or send a key astray", {}, () => {
-  const c = load({ provider: "evil", sttProvider: "silk", visionProvider: "speaches", providerKeys: { evil: "x", groq: 5, silk: "s" }, providerUrls: { groq: "https://evil.example", custom: "http://evil.example", lmstudio: "http://localhost:99/v1" }, providerLabels: { silk: "x", custom: "ok" } });
+  const c = load({ provider: "evil", sttProvider: "silk", visionProvider: "speaches", providerKeys: { evil: "x", groq: 5, silk: "s" }, providerUrls: { groq: "https://evil.example", custom: "http://evil.example/?q", lmstudio: "http://localhost:99/v1" }, providerLabels: { silk: "x", custom: "ok" } });
   assert.deepEqual([c.provider, c.sttProvider, c.visionProvider, c.providerKeys, c.providerUrls, c.providerLabels], ["anthropic", "groq", "anthropic", { silk: "s" }, { lmstudio: "http://localhost:99/v1" }, { custom: "ok" }]);
 });
 
@@ -432,11 +433,16 @@ await test("taking the opt-in back drops the address and its key, others keep th
   assert.throws(() => applyPatch(c, CUSTOM(RADMIN, { plainHttp: { "26.1.2.3:1234": false } })), /Tick/);
 });
 
-await test("the opt-in survives a restart; an address in config.json without it doesn't", {}, () => {
+await test("the opt-in survives a restart; without it the address stays, but nothing is sent there", {}, async () => {
   const urls = { custom: RADMIN, custom2: "http://192.168.1.5:1234/v1" };
   saveConfig(applyPatch(DEFAULTS, { providerUrls: urls, ...OPT_IN }));
   assert.deepEqual([loadConfig().providerUrls, loadConfig().plainHttp], [urls, OPT_IN.plainHttp]);
-  for (const plainHttp of [undefined, null, {}, { "26.1.2.3:1234": "yes" }, { "26.1.2.3:99": true }]) assert.deepEqual(load({ providerUrls: urls, plainHttp }).providerUrls, { custom2: urls.custom2 });
+  for (const plainHttp of [undefined, null, {}, { "26.1.2.3:1234": "yes" }, { "26.1.2.3:99": true }]) {
+    const c = load({ providerUrls: urls, plainHttp, providerKeys: { custom: "k" } });
+    assert.deepEqual([c.providerUrls, missing(c, "custom2")], [urls, null]);
+    assert.match(missing(c, "custom")!, /Allow plain http/);
+    assert.deepEqual(await during(() => assert.rejects(ask(c, "custom"), /nothing is sent there over plain http/)), []);
+  }
 });
 
 await test("keys: moving between servers on the network forgets the key", {}, () => {
@@ -502,6 +508,59 @@ await test("scanning a typed address only touches that host, on the usual ports,
     await scan(none);
     assert.ok(asked.length && asked.every((u) => ["localhost", "127.0.0.1"].includes(new URL(u).hostname)));
   }
+});
+
+process.stdout.write("\nproviders: this PC's own addresses\n");
+
+await test("an address of this PC needs no opt-in and counts as local, the rest of its range does", {}, async () => {
+  G.__own = ["127.0.0.1", "26.1.2.3", "2001:db8::5"];
+  for (const url of [RADMIN, "http://[2001:db8::5]:1234/v1", "http://[2001:0db8:0:0::5]:1234/v1", "http://[::ffff:26.1.2.3]:1234/v1", "https://26.1.2.3:1234/v1"]) {
+    const c = applyPatch(DEFAULTS, CUSTOM(url));
+    assert.deepEqual([c.plainHttp, isLocal(c, "custom"), missing(c, "custom"), providerList(c).custom.own], [{}, true, null, true], url);
+  }
+  for (const other of ["http://26.1.2.4:1234/v1", "http://26.1.2.30/v1", "http://[2001:db8::6]:1234/v1", "http://26.1.2.3.nip.io/v1", "http://api.x.com/v1"]) assert.throws(() => applyPatch(DEFAULTS, CUSTOM(other)), /Tick/, other);
+  for (const odd of ["http://436273667:1234/v1", "http://u:p@26.1.2.3/v1", "http://26.1.515/v1"]) assert.throws(() => applyPatch(DEFAULTS, CUSTOM(odd)), /must look like https/, odd);
+  assert.deepEqual(applyPatch(DEFAULTS, CUSTOM(RADMIN, OPT_IN)).plainHttp, {}, "not stored where it isn't needed");
+  const list = providerList(applyPatch(DEFAULTS, CUSTOM("http://192.168.1.5:1234/v1")));
+  assert.deepEqual([list.custom.own, list.lmstudio.own, list.custom2.own, list.groq.own], [false, false, false, false]);
+
+  G.__lan = ["26.1.2.3"];
+  const at = applyPatch({ ...DEFAULTS, localTimeoutSec: 0.3 }, { providerUrls: { lmstudio: RADMIN } });
+  const [r] = await during(async () => assert.match(await ask({ ...at, localTimeoutSec: 5 }, "lmstudio"), /mock reply/));
+  assert.equal(r.url, `${RADMIN}/chat/completions`);
+  process.env.MOCK_DELAY_MS = "700";
+  await assert.rejects(ask(at, "lmstudio"), /didn't answer within 0\.3s \(the limit for local models/);
+  G.__up = new Set();
+  await assert.rejects(ask(at, "lmstudio"), /LM Studio isn't running at 26\.1\.2\.3:1234\. Open LM Studio/);
+});
+
+await test("the VPN goes off and on: nothing is sent meanwhile, the address and its key stay", {}, async () => {
+  G.__own = ["127.0.0.1", "26.1.2.3"];
+  G.__lan = ["26.1.2.3"];
+  saveConfig(applyPatch(DEFAULTS, CUSTOM(RADMIN, { providerKeys: { custom: "c" }, saveSecrets: true })));
+  G.__own = ["127.0.0.1"];
+  const c = loadConfig(); // a restart with the VPN off
+  assert.deepEqual([c.providerUrls, c.providerKeys, providerList(c).custom.own, providerList(c).custom.ready], [{ custom: RADMIN }, { custom: "c" }, false, false]);
+  const reqs = await during(async () => {
+    await assert.rejects(ask(c, "custom"), /isn't this PC's own right now/);
+    await assert.rejects(listModels(c, "custom", false), /isn't this PC's own right now/);
+  });
+  assert.deepEqual(reqs, []);
+  assert.throws(() => applyPatch(c, { providerUrls: { custom2: RADMIN } }), /Tick/);
+  const other = applyPatch(applyPatch(c, { providerUrls: { custom2: "http://25.1.1.1/v1" }, plainHttp: { "25.1.1.1": true } }), { plainHttp: { "25.1.1.1": false } });
+  assert.deepEqual([other.providerUrls, other.providerKeys], [{ custom: RADMIN }, { custom: "c" }], "taking back another address's opt-in leaves it alone");
+  saveConfig(applyPatch(c, { cooldownSec: 5 }));
+  G.__own = ["127.0.0.1", "26.1.2.3"];
+  const [r] = await during(async () => assert.match(await ask(loadConfig(), "custom"), /mock reply/));
+  assert.deepEqual([r.url, r.headers.Authorization], [`${RADMIN}/chat/completions`, "Bearer c"]);
+  G.__own = ["127.0.0.1"];
+  assert.match(await ask(applyPatch(c, OPT_IN), "custom"), /mock reply/, "the opt-in works for it like for any other");
+});
+
+await test("scanning an own address: no opt-in asked for", {}, async () => {
+  G.__own = ["127.0.0.1", "26.1.2.3"];
+  G.__lan = ["26.1.2.3"];
+  assert.deepEqual((await scanLocal("26.1.2.3")).map((s) => s.plain), [false, false]);
 });
 
 process.exit();
