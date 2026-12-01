@@ -673,6 +673,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
   delete, server profiles, notes on people with a don't-remember list, Delete all data. Tested against the mock and in
   headless Chrome only: no real Discord, no real summarizer model.
 
+- **2026-12-01 (afternoon)**: "Go quiet" mode dropped from Task 06 (the
+  1× pause slider already does it); deny toggle asked for again, still not
+  built (see 1.21 updates).
 - **2026-12-01 (afternoon)**: Task 06 extended: people notes (with limits +
   don't-remember list), Delete all data, per-server data folders, "go quiet"
   option on bot questions.
