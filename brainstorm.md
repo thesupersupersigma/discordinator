@@ -212,6 +212,13 @@ per task.**
   the model answering; anyone who says they're under 18 stops being
   engaged; no DMs in experiment mode; filter forced on during runs; exports
   anonymized.
+  - Update (2026-11-30 late): **reversed by Super.** He monitors runs live
+    and sets guardrails himself; automatic blocks would get in the way of
+    the study. Now: global + per-channel + per-user **kill switches**, and
+    detectors (minor signal, DMs, filter) are owner toggles that **alert**,
+    not block. One fixed rule kept (Claude's call): a reply to a crisis
+    message (self-harm, suicide, abuse, medical emergency) is held as a
+    draft for Super to approve, never auto-sent. Exports stay anonymized.
 
 ### 1.13 Task 02 scope: rename + measurement — 2026-11-30 (night)
 **Decision: `prompts/02_rename_measurement.md`.** Measurement before
@@ -369,6 +376,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-11-30 (late, 2)**: Guardrails → owner-controlled kill switches +
+  alerting detectors; crisis replies held for approval (1.12 update).
 
 - **2026-11-30 (late)**: Experiment ground rules (1.12); Task 02 written
   (1.13: rename to discordinator, Task 01 follow-ups, experiment
