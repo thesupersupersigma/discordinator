@@ -4,7 +4,7 @@ import type { Draft } from "../shared/types.ts";
 import { cfg, client, DEFAULTS, edit, engine, Engine, fire, GENERAL, logged, logs, mock, outs, ref, runs, sleep, test, until } from "./harness.ts";
 const { messageParts } = await import("../server/bot.ts");
 const { autoSplit, parseParts } = await import("../server/split.ts");
-const { checkBurst } = await import("../server/filter.ts");
+const { checkBurst, checkText, parseBlockedWords } = await import("../server/filter.ts");
 const { applyPatch } = await import("../server/config.ts");
 
 const texts = (raw: string, o: object = {}) => parseParts(raw, { split: true, max: 4, auto: false, edits: true, ...o }).map((p) => p.text);
@@ -111,6 +111,21 @@ await test("a slur or blocked word split across messages is caught", {}, () => {
   assert.ok(blocked(["yo ni", "gga"]) && blocked(["n", "i", "g", "g", "a"]) && blocked(["n i g", "g a"]));
   assert.ok(blocked(["foo", "bar"], ["foobar"]) && blocked(["foo", "bar"], ["foo bar"]));
   assert.ok(!blocked(["nah", "thats crazy"], ["foobar"]) && !blocked(["big", "trigger"]));
+});
+
+await test("blocked words are whole words, *wildcards* match anywhere", {}, () => {
+  const hit = (text: string | string[], list = "ass") => checkBurst([text].flat(), { nword: true, extra: parseBlockedWords(list) }).blocked;
+  for (const ok of ["class", "pass", "assume", "bass!", "cl4ss", "g1a55es", ["was", "sure"], ["that was", "sure thing"], ["pass", "assume"]]) assert.ok(!hit(ok), String(ok));
+  assert.ok(!hit(["nah go", "on then"], "goon") && !hit(["was", "sure"], "*ass*"));
+  for (const bad of ["ass", "a$$", "@ss", "a$$!", "ASS?", "you ass!!", "_ass_", "big ass, huh", "a​ss", "аss", ["nice", "ass"], ["as", "s"], ["yo", "a", "ss", "lol"]]) assert.ok(hit(bad), String(bad));
+  assert.ok(hit("class", "*ass*") && hit("cl4ss", "*ass*") && hit("assume", "ass*") && !hit("class", "ass*") && hit("class", "*ass") && !hit("assume", "*ass"));
+  assert.ok(hit("you foo bar", "foo bar") && !hit("you foo barn", "foo bar"));
+  assert.deepEqual(parseBlockedWords("*, **, a, *a*, A$$, *b@d*"), ["ass", "*bad*"]);
+  assert.ok(!checkText("\u{20bb7}ass", { nword: false, extra: ["ass"] }).blocked, "a letter two units long is a letter too");
+  const at = Date.now();
+  hit("assx".repeat(8000), "ass");
+  hit("as".repeat(8000) + "s", "as");
+  assert.ok(Date.now() - at < 500, "quick on long replies");
 });
 
 const system = async () => (await mock()).lastPrompt.system as string;

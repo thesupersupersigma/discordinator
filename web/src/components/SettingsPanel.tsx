@@ -94,7 +94,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           label="Block the n-word"
           hint="Tells the model not to, and checks every reply (catches spacing, leetspeak and lookalike letters). A caught reply is retried once, then dropped."
         />
-        <Field label="Extra blocked words" hint="One per line or comma-separated. Any AI reply containing one gets retried, then dropped.">
+        <Field label="Extra blocked words" hint={<>One per line or comma-separated. Any AI reply containing one gets retried, then dropped. They match whole words (leetspeak too): <code>ass</code> doesn't catch “class”. Write <code>*ass*</code> to match it anywhere.</>}>
           <textarea rows={2} value={blocked} placeholder="(none)" onChange={(e) => setBlocked(e.target.value)} onBlur={() => blocked !== c.blockedWords && set({ blockedWords: blocked })} />
         </Field>
       </Card>

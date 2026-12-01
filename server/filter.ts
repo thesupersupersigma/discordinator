@@ -9,15 +9,17 @@ const HOMOGLYPHS: Record<string, string> = {
   "1": "i", "!": "i", "|": "i", "3": "e", "4": "a", "@": "a", "9": "g", "6": "g", "q": "g", "0": "o", "$": "s", "5": "s", "7": "t",
 };
 
-/** Lowercase, strip accents and zero-width chars, map lookalikes. Only used for matching, never shown. */
-export function normalize(text: string): string {
-  return text
+/** Lowercase, strip accents and zero-width chars. */
+const fold = (text: string) =>
+  text
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "") // accents
     .replace(/[​-‏⁠﻿­]/g, "") // zero-width + soft hyphen
-    .toLowerCase()
-    .replace(/./gu, (ch) => HOMOGLYPHS[ch] ?? ch);
-}
+    .toLowerCase();
+/** Map lookalikes, one character for one. */
+const unmask = (folded: string) => folded.replace(/./gu, (ch) => HOMOGLYPHS[ch] ?? ch);
+/** Only used for matching, never shown. */
+export const normalize = (text: string) => unmask(fold(text));
 
 const S = "[^a-z]{0,2}"; // up to 2 separators between letters: "n i g g a", "n.i.g.g.e.r", "n*gga"
 // Must not be preceded by a letter, so "trigger", "bigger", "snigger" don't match.
@@ -36,24 +38,49 @@ export interface FilterResult {
   reasons: string[];
 }
 
+/** Whole words; a * at either end ("*word*") means anything may come there. */
 export function parseBlockedWords(list: string): string[] {
   return list
     .split(/[\n,]/)
     .map((w) => normalize(w.trim()))
-    .filter((w) => w.length >= 2);
+    .filter((w) => bare(w).length >= 2);
+}
+const bare = (entry: string) => entry.replace(/^\*+|\*+$/g, "");
+
+/** `folded` and `norm` line up: word edges are judged before "!" becomes "i", so "ass!" still ends at one. */
+function hasWord(folded: string, norm: string, entry: string): boolean {
+  const word = bare(entry);
+  for (let i = norm.indexOf(word); i >= 0; i = norm.indexOf(word, i + 1)) {
+    const end = i + word.length;
+    const before = entry.startsWith("*") || !/(?<=[\p{L}\p{N}])$/u.test(folded.slice(Math.max(0, i - 2), i)); // 2: some letters are two units long
+    const after = entry.endsWith("*") || !/^[\p{L}\p{N}]/u.test(folded.slice(end, end + 2));
+    if (before && after) return true;
+  }
+  return false;
 }
 
 export function checkText(text: string, opts: { nword: boolean; extra: string[] }): FilterResult {
-  const norm = normalize(text);
+  const folded = fold(text);
+  const norm = unmask(folded);
   const reasons: string[] = [];
   if (opts.nword && new RegExp(NWORD.source).test(norm)) reasons.push("n-word");
-  for (const w of opts.extra) if (norm.includes(w)) reasons.push(`blocked word`);
+  for (const w of opts.extra) if (hasWord(folded, norm, w)) reasons.push(`blocked word`);
   return { blocked: reasons.length > 0, reasons: [...new Set(reasons)] };
 }
 
 /** Checks messages sent in a row: each on its own, and read as one, since a word can be split across them. */
 export function checkBurst(texts: string[], opts: { nword: boolean; extra: string[] }): FilterResult {
-  const reasons = [...texts, texts.join(""), texts.join(" ")].flatMap((t) => checkText(t, opts).reasons);
+  const reasons = [...texts, texts.join(" ")].flatMap((t) => checkText(t, opts).reasons);
+  reasons.push(...checkText(texts.join(""), { ...opts, extra: [] }).reasons); // glued only for the n-word: "was" + "sure" isn't "ass"
+  // a blocked word spelled out over messages of one word each ("foo", "bar")
+  const whole = opts.extra.filter((w) => !w.includes("*"));
+  for (let i = 0; i < texts.length; i++) {
+    for (let j = i + 2; j <= texts.length; j++) {
+      const glued = texts.slice(i, j).map((t) => t.trim()).join("");
+      if (/\s/.test(glued)) break;
+      reasons.push(...checkText(glued, { nword: false, extra: whole }).reasons);
+    }
+  }
   return { blocked: reasons.length > 0, reasons: [...new Set(reasons)] };
 }
 
