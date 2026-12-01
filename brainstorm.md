@@ -284,6 +284,24 @@ run produces vibes, not data.
 - **G. Panel.** Experiment card, alert banner + beep + Windows toast, kill
   switch in the top bar, Alerts settings card.
 
+### 1.15 Task 03 scope: media (voice, images, GIFs, video) — 2026-12-01
+**Decision (Super): the AI should understand GIFs, images, videos and
+especially voice messages. `prompts/03_media.md`.**
+- Checked 2026-12-01: the Anthropic API takes images but **not audio**, so
+  voice needs a speech-to-text step. Built as its own setting: any
+  OpenAI-compatible `/audio/transcriptions` endpoint (Silk if it has one,
+  OpenAI, Groq, or a local whisper server). Silk's capabilities are checked
+  from its `/models` list at runtime, not hardcoded.
+- Vision: "direct" (send images to a vision-capable main model) or
+  "describe first" (a separate vision model captions, the main model gets
+  text). Describe-first lets a text-only/uncensored main model still see.
+- GIFs/videos: embed thumbnails always; frames + audio track if `ffmpeg` is
+  installed (optional, never required).
+- Results cached by attachment id (CDN links expire); per-generation cap and
+  size/length limits; media failures never block a reply.
+- Realism hook: a reply to a voice message can't go out sooner than the
+  message's length (someone has to listen first).
+
 ---
 
 ## 2. Under Consideration
@@ -423,6 +441,8 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01**: Task 03 written (1.15: media understanding).
 
 - **2026-11-30 (late, 3)**: Task 02 built (1.14): renamed to discordinator,
   direct triggers always answered, back-to-back batches, experiment runs,
