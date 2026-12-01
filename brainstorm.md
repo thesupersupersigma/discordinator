@@ -404,6 +404,15 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   old `anthropicKey`/`silkKey`/speech-to-text settings migrate automatically.
 - Main model, vision model and speech-to-text all pick from the same list.
 - Runs after Task 04.
+- Update (2026-12-01, Super): **local models are a first-class option.**
+  Presets for LM Studio, Ollama, llama.cpp server, KoboldCpp, Jan, vLLM,
+  text-generation-webui and LocalAI (editable ports), a "scan for local
+  servers" button (localhost only), longer timeouts for slow local models,
+  local speech-to-text (whisper.cpp server, speaches, LocalAI) and local
+  vision models.
+- Also in Task 05: extra blocked words become **whole-word** matches (with
+  optional `*wildcard*`), fixing "was" + "sure" tripping a blocked "ass"
+  (found after Task 04).
 
 ---
 
@@ -545,6 +554,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01**: Task 04 built (split messages + edits). Task 05 widened:
+  local model servers + blocked-word whole-word fix.
 
 - **2026-12-01 (later, 2)**: Task 04 built (1.19): replies as several messages, model-driven edits,
   incoming edits. Tested against the mock and in a browser only, not real Discord or real models.
