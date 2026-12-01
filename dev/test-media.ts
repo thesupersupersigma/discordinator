@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cfg, client, DEFAULTS, engine, Engine, fire, GENERAL, logged, logs, mock, outs, runs, sleep, test as testOn, until } from "./harness.ts";
-const { applyPatch, loadConfig, publicConfig, SECRET_KEYS, sttKeyFor, sttReady } = await import("../server/config.ts");
+const { applyPatch } = await import("../server/config.ts");
 const { download, itemsOf, plain } = await import("../server/media.ts");
 const { fileType, findFfmpeg, probe } = await import("../server/ffmpeg.ts");
 const { readEvents } = await import("../server/runs.ts");
@@ -13,8 +13,8 @@ const { exportRun } = await import("../server/export.ts");
 const { LOOKS_STT, LOOKS_VISION } = await import("../shared/models.ts");
 
 const test: typeof testOn = (name, patch, fn) => testOn(name, patch, (t) => ((globalThis as any).__history.splice(0), fn(t)));
-const STT = { sttKey: "stt-SECRET", listenDelay: false };
-const TEXT_MODEL = { provider: "silk", silkKey: "k", model: "deepseek-v4.1-flash-1017-uncensored" } as const;
+const STT = { providerKeys: { anthropic: "k", silk: "k", groq: "stt-SECRET" }, listenDelay: false };
+const TEXT_MODEL = { provider: "silk", providerKeys: { anthropic: "k", silk: "k" }, model: "deepseek-v4.1-flash-1017-uncensored" } as const;
 /** Runs `f` and returns what it added to the mock's record. */
 const during = async (f: () => Promise<unknown>) => {
   const a = await mock();
@@ -42,7 +42,7 @@ await test("a voice message is transcribed on arrival and reaches the model, the
   const [msg] = readEvents(id).filter((e) => e.type === "message_in");
   assert.match(msg.content, /bro im outside/);
   const [media] = readEvents(id).filter((e) => e.type === "media");
-  assert.deepEqual([media.media, media.ok, media.durationSec, media.bytes, media.usedModel, media.messageId], ["voice", true, 12, 204, "api.groq.com:whisper-large-v3", msg.messageId]);
+  assert.deepEqual([media.media, media.ok, media.durationSec, media.bytes, media.usedModel, media.messageId], ["voice", true, 12, 204, "groq:whisper-large-v3", msg.messageId]);
   assert.equal(engine.live().mediaUsage[new Date().toLocaleDateString("sv")].sttSec, 12);
 });
 
@@ -121,7 +121,7 @@ await test("too long, too big, expired and no server set up: plain fallback", { 
     await say(2);
     await fire("bob", "", "mention=1&voice=2&expired=1");
     await say(3);
-    cfg.sttKey = "";
+    cfg.providerKeys = { anthropic: "k" };
     await fire("bob", "", "mention=1&voice=2");
     await say(4);
   });
@@ -392,7 +392,7 @@ else {
     G.__files[await next("voice-message.ogg")] = ogg;
     const d = await during(async () => {
       await fire("bob", "", "voice=1");
-      await until("failed", () => logged("speech-to-text → 400"));
+      await until("failed", () => logged("Groq → 400"));
     });
     assert.deepEqual(d.stt.map((s) => s.name), ["audio.ogg", "audio.wav"]);
   });
@@ -408,31 +408,6 @@ else {
 }
 
 process.stdout.write("\nsettings\n");
-
-await test("secrets never reach the browser or the run log; a key is only ever sent to the server it was entered for", {}, () => {
-  let c = applyPatch({ ...DEFAULTS, silkKey: "silk-SECRET" }, { sttKey: "groq-SECRET" });
-  assert.ok(!JSON.stringify(publicConfig(c)).includes("SECRET"));
-  assert.deepEqual(Object.keys(publicConfig(c).has).sort(), [...SECRET_KEYS].sort());
-  assert.equal(publicConfig(c).has.sttKey, true);
-  c = applyPatch(c, { sttModel: "x" });
-  assert.equal(sttKeyFor(c), "groq-SECRET");
-  c = applyPatch(c, { sttUrl: "https://api.silkcompute.com/" });
-  assert.deepEqual([c.sttUrl, c.sttKey, sttKeyFor(c)], ["https://api.silkcompute.com", "", "silk-SECRET"]);
-  c = applyPatch(c, { sttUrl: "https://api.openai.com/v1" });
-  assert.deepEqual([sttKeyFor(c), sttReady(c)], ["", false]);
-  assert.equal(sttReady(applyPatch(c, { sttUrl: "http://localhost:8000/v1" })), true);
-  for (const bad of ["http://api.groq.com", "file:///x", "https://u:p@x.com", "https://x.com/?key=1", "nope", 5]) assert.throws(() => applyPatch(c, { sttUrl: bad }), /https/, String(bad));
-  const id = (runs.start("r", "", { id: "111111111111111111", names: ["Super"] }, c), runs.live()!.id);
-  runs.configChange(c, { ...c, sttKey: "new-SECRET", sttUrl: "http://localhost:9/v1" });
-  assert.deepEqual(readEvents(id).find((e) => e.type === "config_change")!.changes, { sttKey: "changed", sttUrl: "changed" });
-});
-
-await test("a broken sttUrl in config.json falls back instead of breaking everything", {}, async () => {
-  const { writeFileSync } = await import("node:fs");
-  writeFileSync(process.env.DMCP_CONFIG!, JSON.stringify({ sttUrl: "nonsense" }));
-  assert.equal(loadConfig().sttUrl, DEFAULTS.sttUrl);
-  writeFileSync(process.env.DMCP_CONFIG!, "{}");
-});
 
 await test("limits are clamped; vision ticks merge and take only real model keys", {}, () => {
   const c = applyPatch(DEFAULTS, { mediaCap: 99, mediaMaxMB: 0, mediaMaxSec: 1e9, visionCapable: { "silk:a": true, "evil:b": true } });

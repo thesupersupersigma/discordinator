@@ -137,6 +137,7 @@ textarea:read-only { color: var(--muted); }
 .err-text { color: var(--err); }
 
 .picker { position: relative; }
+.picker:has(.picker-pop), .field:has(.picker-pop), .stack:has(.picker-pop) { position: relative; z-index: 3; } /* above whatever comes after it */
 .card:has(.picker-pop) { position: relative; z-index: 3; }
 .picker-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border-2); text-align: left; transition: border-color 0.2s, background 0.2s; }
 .picker-btn:hover:not(:disabled), .picker-btn[aria-expanded="true"] { border-color: var(--muted); }
@@ -146,9 +147,14 @@ textarea:read-only { color: var(--muted); }
 .picker-list { max-height: 260px; overflow-y: auto; }
 .picker-opt { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
 .picker-opt.active { background: var(--surface-3); }
+.picker-opt { scroll-margin-top: 28px; } /* keeps the group name in view */
 .picker-opt svg { flex: none; }
 .picker-opt.custom { color: var(--muted); }
 .picker-opt.custom.active { color: var(--text); }
+.picker-group { padding: 8px 9px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.key-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; font-size: 13px; }
+.key-row .hint { display: block; overflow: hidden; text-overflow: ellipsis; }
 
 .seg { position: relative; display: flex; padding: 4px; gap: 2px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
 .seg button { position: relative; flex: 1; padding: 7px 8px; border-radius: 9px; font-size: 12.5px; font-weight: 600; color: var(--muted); transition: color 0.2s; }

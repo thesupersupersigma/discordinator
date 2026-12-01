@@ -1,6 +1,6 @@
 // Types shared by the server and the React panel. No runtime code, no Node imports.
 
-export type ProviderId = "anthropic" | "silk";
+export type ProviderId = string; // a key of PROVIDERS in server/providers.ts
 export type TriggerMode = "mention" | "all" | "manual";
 export type SendMode = "auto" | "draft";
 export type StopReason = "kill" | "pause" | "takeover"; // the owner's switch | people pressed it | the owner took over
@@ -81,8 +81,10 @@ export interface WatchedChannel {
 
 export interface Config {
   discordToken: string;
-  anthropicKey: string;
-  silkKey: string;
+  providerKeys: Record<ProviderId, string>;
+  providerUrls: Record<ProviderId, string>; // local and custom providers that aren't at their preset address
+  providerLabels: Record<ProviderId, string>; // names the owner gave the custom ones
+  localTimeoutSec: number; // how long a local model may take to answer
   provider: ProviderId;
   model: string;
   systemPrompt: string; // default, used by every model without its own prompt
@@ -127,8 +129,7 @@ export interface Config {
   mediaMaxMB: number;
   mediaMaxSec: number; // longest voice message / video
   listenDelay: boolean; // a reply to a voice message waits until it could have been listened to
-  sttUrl: string; // OpenAI-compatible speech-to-text server, without /audio/transcriptions
-  sttKey: string;
+  sttProvider: ProviderId; // speech-to-text
   sttModel: string;
   visionProvider: ProviderId; // describes pictures for models that can't see them
   visionModel: string;
@@ -141,13 +142,33 @@ export interface MediaUsage {
   sttSec: number;
 }
 
-export type SecretKey = "discordToken" | "anthropicKey" | "silkKey" | "sttKey";
-export type PublicConfig = Omit<Config, SecretKey> & { has: Record<SecretKey, boolean> };
+export type SecretKey = "discordToken" | "providerKeys";
+export type PublicConfig = Omit<Config, SecretKey> & { has: { discordToken: boolean; providerKeys: Record<ProviderId, boolean> } };
 
+/** One entry of the provider registry. Paths are added to `url`. */
 export interface ProviderInfo {
   label: string;
-  defaultModel: string;
-  keyField: "anthropicKey" | "silkKey";
+  group: "cloud" | "local" | "custom"; // cloud: fixed address, needs a key. local and custom: editable address, key optional
+  api?: "anthropic"; // Messages API with x-api-key; unset = OpenAI-compatible with a Bearer key
+  url: string;
+  docs: string; // where to get a key, or how to set it up
+  hint?: string; // how to start it, shown when it isn't running
+  model?: string; // picked when switching to it
+  models?: string; // default /models
+  modelsFallback?: string; // if that one is a 404
+  stt?: string; // speech-to-text path; unset = it has none
+  sttOnly?: boolean;
+  sttModel?: string; // picked when switching to it
+  sttModels?: string; // if speech-to-text models have a list of their own
+  limit?: string; // what it calls max_tokens
+}
+
+/** A server found on this PC. */
+export interface LocalServer {
+  url: string;
+  providers: ProviderId[]; // whose preset port it is
+  models: string[];
+  locked: boolean; // wants a key
 }
 
 /** One message of a reply. */
@@ -183,7 +204,7 @@ export interface MeUser {
 
 export interface AppState {
   config: PublicConfig;
-  providers: Record<ProviderId, ProviderInfo>;
+  providers: Record<ProviderId, ProviderInfo & { ready: boolean }>; // ready = nothing it needs is missing
   user: MeUser | null;
   gateway: string;
   running: boolean;

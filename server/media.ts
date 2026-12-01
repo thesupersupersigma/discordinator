@@ -6,11 +6,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config, MediaUsage } from "../shared/types.ts";
-import { complete, PROVIDERS, readError, seesPictures, type Picture } from "./ai.ts";
-import { sttKeyFor, sttReady } from "./config.ts";
+import { ask, complete, ProviderError, seesPictures, type Picture } from "./ai.ts";
 import { minorSignal } from "./detectors.ts";
 import type { DMessage } from "./discord.ts";
 import { fileType, frames, probe, wav, type FileType } from "./ffmpeg.ts";
+import { isLocal, missing, PROVIDERS, sttReady, timeoutMs } from "./providers.ts";
 
 const DIR = process.env.DMCP_MEDIA || fileURLToPath(new URL("../data/media-cache/", import.meta.url)); // the mock points this at a temp folder
 const TMP = join(DIR, "tmp");
@@ -248,7 +248,7 @@ export class Media {
   }
 
   private visionReady(cfg: Config) {
-    return !!cfg.visionModel && !!cfg[PROVIDERS[cfg.visionProvider].keyField];
+    return !!cfg.visionModel && !missing(cfg, cfg.visionProvider);
   }
 
   /** The main model gets this item's pictures itself instead of a caption. Videos are always described: taking them apart every time is slow. */
@@ -292,10 +292,7 @@ export class Media {
     if (!this.visionReady(cfg)) throw new Error("no vision model is set up");
     r.provider = `${cfg.visionProvider}:${cfg.visionModel}`;
     this.count("visionCalls", 1);
-    const text = await complete({
-      provider: cfg.visionProvider, apiKey: cfg[PROVIDERS[cfg.visionProvider].keyField], model: cfg.visionModel,
-      maxTokens: 250, system: CAPTION, user: "Write the caption.", pictures, signal: AbortSignal.timeout(30_000),
-    });
+    const text = await complete(cfg, { provider: cfg.visionProvider, model: cfg.visionModel, maxTokens: 250, system: CAPTION, user: "Write the caption.", pictures, cloudMs: 30_000 });
     if (!text.trim()) throw new Error("the vision model answered nothing");
     return plain(text, 700);
   }
@@ -350,29 +347,34 @@ export class Media {
     if ((sec ?? 0) > max) throw new Skip(`it's longer than ${clock(max)}`);
   }
 
-  /** OpenAI-style /audio/transcriptions. Sent as it is; converted only if the server won't take it. */
+  /** OpenAI-style transcription. Sent as it is; converted if the server won't take it, or is a local one (most of those only read WAV). */
   private async transcribe(data: Buffer, type: FileType, r: Result): Promise<string> {
     const cfg = this.getCfg();
-    const key = sttKeyFor(cfg);
-    r.provider = `${new URL(cfg.sttUrl).host}:${cfg.sttModel}`;
-    const post = (body: Buffer, t: Pick<FileType, "ext" | "mime">) => {
+    const id = cfg.sttProvider;
+    r.provider = `${id}:${cfg.sttModel}`;
+    const post = (body: Buffer, t: Pick<FileType, "ext" | "mime">): Promise<{ text?: string }> => {
       const form = new FormData();
       form.set("file", new Blob([new Uint8Array(body)], { type: t.mime }), `audio.${t.ext}`);
       form.set("model", cfg.sttModel);
       form.set("response_format", "json");
-      return fetch(`${cfg.sttUrl}/audio/transcriptions`, { method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(60_000), headers: key ? { Authorization: `Bearer ${key}` } : {} });
+      return ask(cfg, id, PROVIDERS[id].stt!, { method: "POST", body: form }, timeoutMs(cfg, id, 60_000));
     };
-    let res = await post(data, type);
-    if ((res.status === 400 || res.status === 415) && this.ffmpeg && type.ext !== "wav") {
-      const plainer = await withFile(data, type, (f) => wav(f, type, cfg.mediaMaxSec));
-      if (plainer) res = await post(plainer, WAV);
-    }
-    if (!res.ok) {
-      const why = await readError(res);
-      throw new Error(`speech-to-text → ${res.status}: ${(key ? why.replaceAll(key, "•••") : why).slice(0, 300)}`);
-    }
+    const asWav = async () => (this.ffmpeg && type.ext !== "wav" ? withFile(data, type, (f) => wav(f, type, cfg.mediaMaxSec)) : null);
+    const early = isLocal(cfg, id) ? await asWav() : null;
+    const said = await (early ? post(early, WAV) : post(data, type)).catch(async (e: Error) => {
+      const refused = e instanceof ProviderError && (e.status === 400 || e.status === 415);
+      const plainer = refused && !early ? await asWav() : null;
+      if (!plainer) throw e;
+      return post(plainer, WAV);
+    });
     this.count("sttSec", Math.round(r.sec ?? 0));
-    return plain(((await res.json()) as { text?: string }).text ?? "");
+    return plain(said.text ?? "");
+  }
+
+  /** How long a reply may wait for media: longer if a local model does the work. */
+  deadlineMs(usual: number) {
+    const cfg = this.getCfg();
+    return Math.max(usual, ...[cfg.visionProvider, cfg.sttProvider].map((id) => timeoutMs(cfg, id, 0)));
   }
 
   private maxBytes() {

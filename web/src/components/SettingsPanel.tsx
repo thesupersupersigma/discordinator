@@ -1,11 +1,12 @@
 import { motion } from "motion/react";
-import { AtSign, Bot, Brain, Siren, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RotateCcw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
+import { AtSign, Brain, Siren, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RotateCcw, Send, SlidersHorizontal, Theater } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { AppState, ProviderId, SendMode, TriggerMode } from "../../../shared/types.ts";
+import type { AppState, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { MediaCard } from "./MediaCard.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { Button, Card, Field, SecretInput, Segmented, Slider, Switch, useToast } from "./ui.tsx";
+import { LocalScan, ProviderPicker, ProviderSetup, SavedKeys } from "./Providers.tsx";
+import { Button, Card, Field, Segmented, Slider, Switch, useToast } from "./ui.tsx";
 
 export function SettingsPanel({ state, onState }: { state: AppState; onState: (s: AppState) => void }) {
   const c = state.config;
@@ -13,6 +14,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   const set = async (patch: Record<string, unknown>) => {
     try {
       onState(await api.config(patch));
+      if (patch.providerKeys) setKeyRev((n) => n + 1);
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -28,7 +30,6 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   useEffect(() => setKeywords(c.suspicionKeywords), [c.suspicionKeywords]);
 
   const provider = state.providers[c.provider];
-  const keySaved = c.has[provider.keyField];
 
   const test = async () => {
     setTesting(true);
@@ -45,24 +46,19 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   return (
     <div className="settings">
       <Card title="Brain" icon={<Brain size={18} />} delay={0.05}>
-        <Segmented<ProviderId>
-          id="provider"
-          value={c.provider}
-          onChange={(v) => set({ provider: v })}
-          options={[
-            { value: "anthropic", label: "Anthropic", icon: <Sparkles size={14} /> },
-            { value: "silk", label: "Silk Compute", icon: <Bot size={14} /> },
-          ]}
-        />
+        <ProviderPicker state={state} label="Provider" value={c.provider} onPick={(v) => set({ provider: v })} />
         <motion.div key={c.provider} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="stack">
-          <Field label={`${provider.label} API key`}>
-            <SecretInput saved={keySaved} placeholder={c.provider === "silk" ? "sk-… from silkcompute.com" : "sk-ant-…"} onSave={(v) => set({ [provider.keyField]: v }).then(() => setKeyRev((n) => n + 1))} />
-          </Field>
-          <ModelPicker key={keyRev} of={c.provider} value={c.model} keySaved={keySaved} onPick={(model) => set({ model })} />
-          <Button onClick={test} loading={testing} disabled={!keySaved}>
+          <ProviderSetup state={state} id={c.provider} set={set} />
+          <ModelPicker key={`${provider.url} ${keyRev}`} of={c.provider} value={c.model} ready={provider.ready} onPick={(model) => set({ model })} />
+          <Button onClick={test} loading={testing} disabled={!provider.ready || !c.model}>
             <FlaskConical size={16} /> Test it
           </Button>
         </motion.div>
+        <LocalScan state={state} set={set} />
+        {[c.provider, c.visionProvider, c.sttProvider].some((id) => state.providers[id].group !== "cloud") && (
+          <Slider label="Wait for local models" value={c.localTimeoutSec} min={10} max={290} step={10} unit="s" onCommit={(v) => set({ localTimeoutSec: v })} hint="They can take a while to answer, above all the first time." />
+        )}
+        <SavedKeys state={state} set={set} />
       </Card>
 
       <Card title="Personality" icon={<Theater size={18} />} delay={0.1}>
@@ -185,7 +181,7 @@ function PromptEditor({ config: c, set }: { config: AppState["config"]; set: (pa
       <Field
         label="System prompt"
         right={
-          isDefault ? undefined : own === undefined ? (
+          isDefault || !c.model ? undefined : own === undefined ? (
             <button type="button" className="link" onClick={() => customize(c.systemPrompt)}>
               <PencilLine size={13} /> Customize for this model
             </button>

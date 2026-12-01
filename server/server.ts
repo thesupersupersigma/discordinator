@@ -4,14 +4,15 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { complete, listModels, PROVIDERS } from "./ai.ts";
+import { complete, listModels, scanLocal } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
-import type { Alert, AppState, ProviderId } from "../shared/types.ts";
-import { applyPatch, loadConfig, publicConfig, saveConfig, sttKeyFor, type Config, type WatchedChannel } from "./config.ts";
+import type { Alert, AppState } from "../shared/types.ts";
+import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
 import { exportRun } from "./export.ts";
 import { findFfmpeg } from "./ffmpeg.ts";
 import { notify } from "./notify.ts";
+import { isProvider, missing, providerList, urlOf } from "./providers.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 
 // ---------- CLI ----------
@@ -31,7 +32,8 @@ Usage: npm start -- [options]      (or: node server/server.ts [options])
   --dev          also trust the Vite dev server origin (localhost:5173); used by "npm run dev"
   --help         show this
 
-Env vars (optional, override config.json): DISCORD_TOKEN, ANTHROPIC_API_KEY, SILK_API_KEY, STT_API_KEY`);
+Env vars (optional, override config.json): DISCORD_TOKEN, and <PROVIDER>_API_KEY for any cloud provider,
+e.g. ANTHROPIC_API_KEY, SILK_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY`);
   process.exit(0);
 }
 const PORT = Number(opt("port", process.env.PORT ?? "7171"));
@@ -47,7 +49,7 @@ let dc: DiscordClient | null = null;
 let gatewayState = "closed";
 const sse = new Set<ServerResponse>();
 const logRing: unknown[] = [];
-const modelCache = new Map<ProviderId | "stt", { key: string; models: string[] }>(); // a new key (or server) invalidates its provider's entry
+const modelCache = new Map<string, { key: string; models: string[] }>(); // a new key or address invalidates its provider's entry
 
 function broadcast(event: string, data: unknown) {
   if (event === "log") {
@@ -82,7 +84,7 @@ function setCfg(next: Config) {
 function state(): AppState {
   return {
     config: publicConfig(cfg),
-    providers: PROVIDERS,
+    providers: providerList(cfg),
     user: dc?.user ?? null,
     gateway: gatewayState,
     running: engine.running,
@@ -176,8 +178,6 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/config$/, async (req, res) => {
     const patch = await readBody(req);
     const next = applyPatch(cfg, patch);
-    // switching provider without choosing a model → use that provider's default
-    if (patch.provider && patch.provider !== cfg.provider && patch.model === undefined) next.model = PROVIDERS[next.provider].defaultModel;
     setCfg(next);
     broadcast("state", state());
     json(res, 200, state());
@@ -251,7 +251,8 @@ const routes: [string, RegExp, Handler][] = [
     const { running } = await readBody(req);
     if (running) {
       needDc();
-      if (!cfg[PROVIDERS[cfg.provider].keyField]) throw new Error(`Add a ${PROVIDERS[cfg.provider].label} API key first`);
+      const why = missing(cfg, cfg.provider) ?? (cfg.model ? null : "Pick a model first");
+      if (why) throw new Error(why);
       if (!cfg.watched.length) throw new Error("Pick at least one channel to watch");
     }
     engine.running = !!running;
@@ -322,21 +323,22 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/models$/, async (req, res) => {
     const q = new URL(req.url ?? "", "http://x").searchParams;
     const of = q.get("of");
-    if (of !== "anthropic" && of !== "silk" && of !== "stt") throw new Error("Whose models?");
-    const apiKey = of === "stt" ? sttKeyFor(cfg) : cfg[PROVIDERS[of].keyField];
-    const key = of === "stt" ? `${cfg.sttUrl} ${apiKey}` : apiKey;
-    let hit = modelCache.get(of);
+    if (!isProvider(of)) throw new Error("Whose models?");
+    const stt = q.has("stt");
+    const key = `${urlOf(cfg, of)} ${cfg.providerKeys[of]}`;
+    let hit = modelCache.get(`${of} ${stt}`);
     if (hit?.key !== key || q.get("refresh")) {
-      hit = { key, models: await listModels(of, apiKey, cfg.sttUrl) };
-      modelCache.set(of, hit);
+      hit = { key, models: await listModels(cfg, of, stt) };
+      modelCache.set(`${of} ${stt}`, hit);
     }
     json(res, 200, hit.models);
   }],
 
+  ["POST", /^\/api\/scan-local$/, async (_q, res) => json(res, 200, await scanLocal())],
+
   ["POST", /^\/api\/test-ai$/, async (_q, res) => {
-    const out = await complete({
+    const out = await complete(cfg, {
       provider: cfg.provider,
-      apiKey: cfg[PROVIDERS[cfg.provider].keyField],
       model: cfg.model,
       maxTokens: 100,
       system: "You are a quick connectivity test.",

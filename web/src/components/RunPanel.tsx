@@ -47,7 +47,7 @@ export function RunPanel({ state, onState }: { state: AppState; onState: (s: App
           </AnimatePresence>
           <div className="chips">
             <span className="chip">
-              <Radio size={12} /> {state.providers[c.provider].label} · {c.model}
+              <Radio size={12} /> {state.providers[c.provider].label} · {c.model || "no model"}
             </span>
             <span className="chip">{TRIGGER_TEXT[c.trigger]}</span>
             <span className={`chip ${c.sendMode === "auto" ? "chip-hot" : ""}`}>{c.sendMode === "auto" ? "auto-sends" : "drafts for approval"}</span>

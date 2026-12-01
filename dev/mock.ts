@@ -1,4 +1,4 @@
-// Offline test harness: fakes discord.com (REST + gateway), Anthropic and Silk Compute so the whole
+// Offline test harness: fakes discord.com (REST + gateway) and every AI provider in the registry so the whole
 // reply loop runs with no real account or API key.
 //
 //   npm run mock                      → panel on http://localhost:7171, connect with token "good-token"
@@ -19,11 +19,15 @@
 // MOCK_STT="text" / MOCK_CAPTION="text" → what the fake speech-to-text / vision model answer; MOCK_STT_FAIL=500 and
 // MOCK_VISION_FAIL=500 → they fail with that status. Tests put real files in globalThis.__files (path → Buffer).
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
+// Running on "this PC": LM Studio (:1234), Ollama (:11434) and whisper.cpp (:8080); every other local port refuses. Tests
+// change that with globalThis.__up. MOCK_OLLAMA_OLD=1 → Ollama only has /api/tags. No real local server is ever contacted.
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROVIDERS } from "../server/providers.ts";
 
-// Never touch the owner's real config.json or data/ (this runs before server/config.ts loads).
+// Never touch the owner's real keys, config.json or data/ (this runs before server/config.ts loads).
+for (const k of Object.keys(process.env)) if (/_API_KEY$|^DISCORD_TOKEN$/i.test(k)) delete process.env[k];
 process.env.DMCP_CONFIG ??= join(tmpdir(), "dmcp-mock-config.json");
 process.env.DMCP_DATA ??= join(tmpdir(), "dmcp-mock-runs");
 process.env.DMCP_MEDIA ??= join(tmpdir(), "dmcp-mock-media");
@@ -46,6 +50,10 @@ const typing: number[] = []; // when "is typing…" was sent
 const stt: any[] = []; // speech-to-text requests
 const captions: any[] = []; // requests to the vision model
 const downloads: string[] = [];
+const requests: { url: string; method: string; headers: Record<string, string>; redirect?: string; body: any }[] = []; // to AI providers
+const clouds = Object.values(PROVIDERS).filter((p) => p.group === "cloud").map((p) => p.url);
+G.__up = new Set(["1234", "11434", "8080"]); // ports of local servers that are running
+const isLocal = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname) && new URL(url).port !== "7999";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const OGG = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(200)]);
 const CDN = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net|images-ext-1\.discordapp\.net)\//;
@@ -58,7 +66,12 @@ const history: any[] = [
 G.__history = history; // tests start over by emptying it
 let nextId = 10;
 const j = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Like a slow server: the request can be given up on meanwhile. */
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((r, no) => {
+    const t = setTimeout(r, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(t), no(signal.reason)), { once: true });
+  });
 
 globalThis.fetch = (async (input: any, init?: any) => {
   const url = String(input);
@@ -109,17 +122,28 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (path.includes("expired")) return new Response("This content is no longer available.", { status: 404 });
     return new Response(new Uint8Array(G.__files[path] ?? (path.includes("voice") ? OGG : PNG)));
   }
-  if (url.endsWith("/audio/transcriptions")) {
+  const local = isLocal(url);
+  const { port, pathname } = new URL(url);
+  const base = local ? new URL(url).origin : [...clouds, ...(G.__clouds ?? [])].find((b) => url.startsWith(`${b}/`));
+  if (base) new Headers(init?.headers); // throws on what can't be sent, like the real one
+  if (base) requests.push({ url, method: init?.method ?? "GET", headers: { ...init?.headers }, redirect: init?.redirect, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+  if (local && !G.__up.has(port)) throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+  if (base && JSON.stringify(init?.headers ?? {}).includes("bad-key")) {
+    const message = `invalid API key: ${init.headers.Authorization ?? init.headers["x-api-key"]}`;
+    if (base.includes("googleapis")) return j([{ error: { code: 400, message } }], 400);
+    return j({ error: { message } }, 401);
+  }
+  if (base && (url.endsWith("/audio/transcriptions") || (port === "8080" && pathname === "/inference"))) {
     const file = init.body.get("file") as File;
     stt.push({ url, auth: init.headers.Authorization ?? null, model: init.body.get("model"), name: file.name, type: file.type, size: file.size });
-    if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS));
+    if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS), init?.signal);
     if (process.env.MOCK_STT_FAIL) return j({ error: { message: `no good: ${init.headers.Authorization}` } }, Number(process.env.MOCK_STT_FAIL));
     return j({ text: process.env.MOCK_STT ?? "bro im outside where r u" });
   }
 
-  const isAnthropic = url.startsWith("https://api.anthropic.com/v1/messages");
-  const isSilk = url.startsWith("https://api.silkcompute.com/chat/completions");
-  if (isAnthropic || isSilk) {
+  const isAnthropic = url === "https://api.anthropic.com/v1/messages";
+  const isOpenAI = base && pathname.endsWith("/chat/completions");
+  if (isAnthropic || isOpenAI) {
     const body = JSON.parse(init.body);
     const pictures = /"type":"image(?:_url)?"/.test(init.body);
     if (pictures && process.env.MOCK_VISION_FAIL) return j({ error: { message: "can't read that" } }, Number(process.env.MOCK_VISION_FAIL));
@@ -130,7 +154,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     }
     prompts.push(body);
     const c = (G.__calls = (G.__calls ?? 0) + 1);
-    if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS));
+    if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS), init?.signal);
     let text = process.env.MOCK_BODY ?? `Super: mock reply #${c}`;
     const ids = [...JSON.stringify(body).matchAll(/- id (\d+), from /g)].map((m) => m[1]); // several people waiting
     if (ids.length && !process.env.MOCK_BAD_FORMAT) text = ids.map((id) => `<reply to="${id}">${process.env.MOCK_BODY ?? `mock reply #${c} to ${id}`}</reply>`).join("\n");
@@ -139,13 +163,21 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (process.env.MOCK_BAD === "2") text = "n 1 g g a";
     return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
   }
-  const isModels = /^https:\/\/api\.(anthropic\.com\/v1|silkcompute\.com)\/models/.test(url);
-  if (isModels) modelFetches++;
-  if (isModels && JSON.stringify(init?.headers ?? {}).includes("bad-key")) return j({ error: { message: "invalid x-api-key" } }, 401);
-  if (url.startsWith("https://api.anthropic.com/v1/models")) return j({ data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }, { id: "claude-opus-5-5" }] });
-  if (url.startsWith("https://api.silkcompute.com/models")) return j({ data: [{ id: "deepseek-v4.1-flash-1017-uncensored" }, { id: "qwen3.5-72b" }, { id: "qwen3-vl-30b" }, { id: "whisper-large-v3" }] });
-  if (/^https:\/\/api\.(groq\.com\/openai\/v1|openai\.com\/v1)\/models/.test(url)) return j({ data: [{ id: "llama-3.3-70b" }, { id: "whisper-large-v3" }, { id: "whisper-large-v3-turbo" }] });
-  if (!/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) throw new Error(`the mock doesn't fake ${new URL(url).host}, and never goes online`);
+  const list = (...ids: string[]) => (modelFetches++, j({ object: "list", data: ids.map((id) => ({ id })) }));
+  if (url === "http://localhost:8080/health") return j({ status: "ok" });
+  if (port === "11434" && pathname === "/api/tags") return j({ models: [{ name: "llama3.2:latest" }, { name: "llava:7b" }] });
+  if (local && port === "11434" && process.env.MOCK_OLLAMA_OLD) return new Response("404 page not found", { status: 404 });
+  if (local && G.__answer?.[port]) return G.__answer[port]();
+  if (local && port === "8080") return new Response("File Not Found", { status: 404 }); // whisper.cpp has no model list
+  if (base && pathname.endsWith("/models")) {
+    if (local) return port === "1234" ? list("qwen3-vl-8b", "gemma-4-12b", "text-embedding-nomic") : list("llama3.2:latest", "llava:7b");
+    if (base.includes("anthropic")) return list("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5");
+    if (base.includes("silkcompute")) return list("deepseek-v4.1-flash-1017-uncensored", "qwen3.5-72b", "qwen3-vl-30b", "whisper-large-v3");
+    if (base.includes("openrouter")) return url.includes("output_modalities=transcription") ? list("elevenlabs/scribe-v2", "mistralai/voxtral-mini-transcribe-3-0") : list("anthropic/claude-haiku-5-5", "z-ai/glm-5.3");
+    if (base.includes("together")) return j([{ id: "meta-llama/Llama-3.3-70B" }]); // a bare array
+    return list("llama-3.3-70b", "whisper-large-v3", "whisper-large-v3-turbo");
+  }
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):7999\//.test(url)) throw new Error(`the mock doesn't fake ${new URL(url).host}, and never goes online`);
   return realFetch(input, init);
 }) as typeof fetch;
 
@@ -233,5 +265,5 @@ createServer((req, res) => {
     return;
   }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, patched, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads }, null, 2));
-}).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord/Anthropic/Silk are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));
+  res.end(JSON.stringify({ sent, patched, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
+}).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord and every AI provider are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));

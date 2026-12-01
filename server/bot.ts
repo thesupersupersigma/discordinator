@@ -1,5 +1,6 @@
 // The auto-reply engine: decides when to reply, builds the prompt, and sends (or drafts) the message.
-import { complete, PROVIDERS, type Picture } from "./ai.ts";
+import { complete, type Picture } from "./ai.ts";
+import { isLocal, labelOf } from "./providers.ts";
 import type { Alert, Config, Draft, Live, LogLevel, Part, Person, StopReason, WatchedChannel } from "../shared/types.ts";
 import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
 import { checkBurst, checkText, maskForLog, parseBlockedWords } from "./filter.ts";
@@ -333,7 +334,7 @@ export class Engine {
     await Promise.race([
       Promise.all(jobs),
       new Promise((r) => {
-        timer = setTimeout(r, MEDIA_DEADLINE_MS);
+        timer = setTimeout(r, this.media.deadlineMs(MEDIA_DEADLINE_MS));
         signal?.addEventListener("abort", r, { once: true });
       }),
     ]);
@@ -633,7 +634,6 @@ export class Engine {
       if (suspicious) this.log("ai", "someone's asking about it being an AI: deflecting");
 
       const prompt = effectivePrompt(cfg);
-      const apiKey = cfg[PROVIDERS[cfg.provider].keyField];
       const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) };
       const guard = cfg.slurFilter
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
@@ -641,22 +641,28 @@ export class Engine {
       let genMs = 0;
       let answers: { to: DMessage | null; from: DMessage[]; parts: Part[] }[] = []; // from = what it answers
       for (let attempt = 1; attempt <= 2; attempt++) {
-        this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${history.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
+        this.log("ai", `asking ${labelOf(cfg, cfg.provider)} (${cfg.model}) with ${history.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
         const system = fill(prompt) + guard + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
-          return complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
+          return complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
         };
+        // a local model can take minutes: keep "is typing…" up, if what it writes is going to be sent
+        const mayType = () => !signal.aborted && !this.blocked(w.id) && (!triggers || this.mayAutoReply(w)) && !all.some((m) => this.userKilled(m.author.id));
+        const type = () => void (mayType() && dc.typing(w.id).catch(() => {}));
+        const typing = isLocal(cfg, cfg.provider) && cfg.typingSim && cfg.sendMode === "auto" && !crisis.size;
+        if (typing) type();
+        const timer = typing ? setInterval(type, 8000) : undefined; // Discord hides it after 10 s
         const raw = await ask().catch((e: Error) => {
           if (!pictures.length || signal.aborted) throw e;
           this.log("warn", `${e.message}. Trying again without the pictures`); // the model may not be able to see after all
           pictures = [];
           shown = new Map();
           return ask();
-        });
+        }).finally(() => clearInterval(timer));
         genMs += Date.now() - askedAt;
         signal.throwIfAborted();
 

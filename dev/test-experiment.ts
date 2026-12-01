@@ -18,7 +18,7 @@ const only = (id: string, type: string) => readEvents(id).filter((e) => e.type =
 
 process.stdout.write("\nruns\n");
 
-await test("a run logs messages in and out, tied to the exact prompt", { anthropicKey: "sk-SECRET", discordToken: "tok-SECRET" }, async () => {
+await test("a run logs messages in and out, tied to the exact prompt", { providerKeys: { anthropic: "sk-SECRET" }, discordToken: "tok-SECRET" }, async () => {
   const id = start();
   assert.throws(() => start("another"), /still running/);
   const trigger = await fire("bob", "yo", "mention=1&nick=bobbers");
@@ -47,11 +47,11 @@ await test("nothing is logged outside a run", {}, async () => {
 
 await test("config changes are logged without secrets, prompts or free text", {}, () => {
   const id = start();
-  runs.configChange(cfg, { ...cfg, anthropicKey: "sk-SECRET", cooldownSec: 5, systemPrompts: { "anthropic:claude-haiku-5-5": "PROMPT" }, blockedWords: "WORD" });
+  runs.configChange(cfg, { ...cfg, providerKeys: { anthropic: "sk-SECRET" }, cooldownSec: 5, systemPrompts: { "anthropic:claude-haiku-5-5": "PROMPT" }, blockedWords: "WORD" });
   runs.configChange(cfg, cfg); // no change, no event
   const events = only(id, "config_change");
   assert.equal(events.length, 1);
-  assert.deepEqual(events[0].changes, { anthropicKey: "changed", cooldownSec: { from: 0, to: 5 }, systemPrompts: "changed", blockedWords: "changed" });
+  assert.deepEqual(events[0].changes, { providerKeys: "changed", cooldownSec: { from: 0, to: 5 }, systemPrompts: "changed", blockedWords: "changed" });
   assert.equal(events[0].promptHash, promptHash("PROMPT"));
 });
 

@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { Config, PublicConfig, SecretKey } from "../shared/types.ts";
+import type { Config, ProviderId, PublicConfig, SecretKey } from "../shared/types.ts";
+import { cleanUrl, isModelKey, isProvider, PROVIDERS, urlOf } from "./providers.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
 
-export const SECRET_KEYS: SecretKey[] = ["discordToken", "anthropicKey", "silkKey", "sttKey"];
+export const SECRET_KEYS: SecretKey[] = ["discordToken", "providerKeys"];
 
 export const DEFAULT_SYSTEM_PROMPT = `You are {username}, chatting on Discord in {where}.
 Write the next message exactly like {username} would: casual, short, match the tone and slang of the chat. Lowercase is fine. One message only, usually one line.
@@ -12,8 +13,10 @@ If there's nothing worth saying, output exactly SKIP.`;
 
 export const DEFAULTS: Config = {
   discordToken: "",
-  anthropicKey: "",
-  silkKey: "",
+  providerKeys: {},
+  providerUrls: {},
+  providerLabels: {},
+  localTimeoutSec: 240,
   provider: "anthropic",
   model: "claude-haiku-5-5",
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
@@ -58,8 +61,7 @@ export const DEFAULTS: Config = {
   mediaMaxMB: 25,
   mediaMaxSec: 180,
   listenDelay: true,
-  sttUrl: "https://api.groq.com/openai/v1",
-  sttKey: "",
+  sttProvider: "groq",
   sttModel: "whisper-large-v3",
   visionProvider: "anthropic",
   visionModel: "claude-haiku-5-5",
@@ -68,53 +70,88 @@ export const DEFAULTS: Config = {
 
 const FILE = process.env.DMCP_CONFIG || new URL("../config.json", import.meta.url); // the mock points this at a temp file
 
-export function loadConfig(): Config {
-  // Env vars win over the file so you never have to save keys to disk.
-  const env: Partial<Config> = {};
-  if (process.env.DISCORD_TOKEN) env.discordToken = process.env.DISCORD_TOKEN;
-  if (process.env.ANTHROPIC_API_KEY) env.anthropicKey = process.env.ANTHROPIC_API_KEY;
-  if (process.env.SILK_API_KEY) env.silkKey = process.env.SILK_API_KEY;
-  if (process.env.STT_API_KEY) env.sttKey = process.env.STT_API_KEY;
-
-  let file: Partial<Config> = {};
-  if (existsSync(FILE)) {
-    try {
-      file = JSON.parse(readFileSync(FILE, "utf8")) as Partial<Config>;
-    } catch (e) {
-      console.warn(`[config] couldn't parse config.json, using defaults: ${(e as Error).message}`);
-    }
+/** Env vars win over the file so you never have to save keys to disk. Cloud providers only: an editable address isn't tied to a key in the environment. */
+function envKeys(sttProvider: ProviderId): Record<ProviderId, string> {
+  const keys: Record<ProviderId, string> = {};
+  if (process.env.STT_API_KEY) keys[sttProvider] = process.env.STT_API_KEY; // from before there were per-provider names
+  for (const [id, p] of Object.entries(PROVIDERS)) {
+    const v = process.env[`${id.toUpperCase()}_API_KEY`];
+    if (v && p.group === "cloud") keys[id] = v;
   }
-  if (!cleanUrl(file.sttUrl)) delete file.sttUrl; // hand-edited
-  return { ...DEFAULTS, ...file, ...env };
+  return keys;
+}
+let env: { discordToken?: string; keys: Record<ProviderId, string> } = { keys: {} };
+
+function readFile(): Partial<Config> {
+  if (!existsSync(FILE)) return {};
+  try {
+    return migrate(JSON.parse(readFileSync(FILE, "utf8")));
+  } catch (e) {
+    console.warn(`[config] couldn't parse config.json, using defaults: ${(e as Error).message}`);
+    return {};
+  }
+}
+
+/** Before the provider registry there were two key fields and a speech-to-text server with its own key. */
+function migrate({ anthropicKey, silkKey, sttKey, sttUrl, ...file }: Partial<Config> & Record<"anthropicKey" | "silkKey" | "sttKey" | "sttUrl", string | undefined>): Partial<Config> {
+  const keys: Record<ProviderId, string> = {};
+  if (anthropicKey) keys.anthropic = anthropicKey;
+  if (silkKey) keys.silk = silkKey;
+  if (sttUrl !== undefined || sttKey) {
+    const url = cleanUrl(sttUrl ?? PROVIDERS.groq.url);
+    const known = Object.keys(PROVIDERS).find((id) => PROVIDERS[id].group === "cloud" && PROVIDERS[id].stt && PROVIDERS[id].url === url);
+    const id = known ?? (url ? "custom" : "groq");
+    if (id === "custom") {
+      file.providerUrls = { custom: url!, ...file.providerUrls };
+      file.providerLabels = { custom: "Speech-to-text server", ...file.providerLabels };
+    }
+    file.sttProvider ??= id;
+    const key = sttKey || (url && new URL(url).host === new URL(PROVIDERS.silk.url).host ? silkKey : "");
+    if (key && url) keys[id] = key; // without a valid address nobody knows which server it was for
+  }
+  return { ...file, providerKeys: { ...keys, ...file.providerKeys } };
+}
+
+export function loadConfig(): Config {
+  const cfg: Config = { ...DEFAULTS, ...readFile() };
+  // hand-edited: keep only what makes sense
+  const pick = (m: Record<string, unknown>, ok: (id: ProviderId, v: string) => boolean) =>
+    Object.fromEntries(Object.entries(m ?? {}).filter((e): e is [string, string] => isProvider(e[0]) && typeof e[1] === "string" && ok(e[0], e[1])));
+  cfg.providerKeys = pick(cfg.providerKeys, (_id, v) => !!v);
+  cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && cleanUrl(v) === v);
+  cfg.providerLabels = pick(cfg.providerLabels, (id) => PROVIDERS[id].group === "custom");
+  for (const k of ["provider", "visionProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
+  if (!isProvider(cfg.sttProvider) || !PROVIDERS[cfg.sttProvider].stt) cfg.sttProvider = DEFAULTS.sttProvider;
+  env = { discordToken: process.env.DISCORD_TOKEN, keys: envKeys(cfg.sttProvider) };
+  return { ...cfg, discordToken: env.discordToken || cfg.discordToken, providerKeys: { ...cfg.providerKeys, ...env.keys } };
 }
 
 export function saveConfig(cfg: Config): void {
   const out: Partial<Config> = { ...cfg };
   if (!cfg.saveSecrets) for (const k of SECRET_KEYS) delete out[k];
+  else {
+    // what came from an env var isn't written; what the file had in its place stays
+    const before = readFile();
+    if (env.discordToken && cfg.discordToken === env.discordToken) out.discordToken = before.discordToken;
+    const keys = { ...cfg.providerKeys };
+    for (const [id, key] of Object.entries(env.keys)) {
+      if (keys[id] !== key) continue;
+      delete keys[id];
+      if (before.providerKeys?.[id]) keys[id] = before.providerKeys[id];
+    }
+    out.providerKeys = keys;
+  }
   writeFileSync(FILE, JSON.stringify(out, null, 2));
 }
 
 /** Config safe to hand to the browser: secrets replaced with "is it set" booleans. */
 export function publicConfig(cfg: Config): PublicConfig {
-  const { discordToken, anthropicKey, silkKey, sttKey, ...rest } = cfg;
-  return {
-    ...rest,
-    has: { discordToken: !!discordToken, anthropicKey: !!anthropicKey, silkKey: !!silkKey, sttKey: !!sttKey },
-  };
+  const { discordToken, providerKeys, ...rest } = cfg;
+  return { ...rest, has: { discordToken: !!discordToken, providerKeys: Object.fromEntries(Object.entries(providerKeys).map(([id, key]) => [id, !!key])) } };
 }
 
-const isLocal = (u: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-/** A key is sent there, so https only unless it's on this PC. Nothing but host and path: the url is shown and logged. */
-function cleanUrl(v: unknown): string | null {
-  if (typeof v !== "string" || !URL.canParse(v.trim())) return null;
-  const u = new URL(v.trim());
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLocal(u))) return null;
-  if (u.username || u.password || u.search || u.hash) return null;
-  return u.href.replace(/\/+$/, "");
-}
-/** Local servers usually need no key; Silk falls back to the Silk key. */
-export const sttKeyFor = (cfg: Config) => cfg.sttKey || (new URL(cfg.sttUrl).host === "api.silkcompute.com" ? cfg.silkKey : "");
-export const sttReady = (cfg: Config) => !!cfg.sttModel && (!!sttKeyFor(cfg) || isLocal(new URL(cfg.sttUrl)));
+const secret = (v: string) => v.trim().replace(/^"|"$/g, "");
+const perProvider = (v: unknown) => Object.entries((v ?? {}) as Record<string, unknown>).filter(([id]) => isProvider(id));
 
 /** Apply a partial update from the UI with light validation. Empty secret strings are ignored (= keep current). */
 export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config {
@@ -126,14 +163,43 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
   for (const [k, v] of Object.entries(patch)) {
     switch (k) {
       case "discordToken":
-      case "anthropicKey":
-      case "silkKey":
-      case "sttKey":
-        if (typeof v === "string" && v.trim()) next[k] = v.trim().replace(/^"|"$/g, "");
+        if (typeof v === "string" && v.trim()) next[k] = secret(v);
         if (v === null) next[k] = ""; // explicit clear
         break;
+      case "providerKeys": // these three are merged: only the providers in the patch change; null = remove
+        next.providerKeys = { ...cfg.providerKeys };
+        for (const [id, key] of perProvider(v)) {
+          if (typeof key === "string" && key.trim()) next.providerKeys[id] = secret(key);
+          else if (key === null) delete next.providerKeys[id];
+        }
+        break;
+      case "providerUrls":
+        next.providerUrls = { ...cfg.providerUrls };
+        for (const [id, address] of perProvider(v)) {
+          if (PROVIDERS[id].group === "cloud") continue;
+          const url = cleanUrl(address);
+          if (address === null) delete next.providerUrls[id];
+          else if (url) next.providerUrls[id] = url;
+          else throw new Error("The address must start with https:// (http:// only for localhost)");
+        }
+        break;
+      case "providerLabels":
+        next.providerLabels = { ...cfg.providerLabels };
+        for (const [id, label] of perProvider(v)) {
+          if (PROVIDERS[id].group !== "custom") continue;
+          if (typeof label === "string" && label.trim()) next.providerLabels[id] = label.trim().slice(0, 40);
+          else delete next.providerLabels[id];
+        }
+        break;
       case "provider":
-        if (v === "anthropic" || v === "silk") next.provider = v;
+      case "visionProvider":
+        if (isProvider(v) && !PROVIDERS[v].sttOnly) next[k] = v;
+        break;
+      case "sttProvider":
+        if (isProvider(v) && PROVIDERS[v].stt) next.sttProvider = v;
+        break;
+      case "localTimeoutSec":
+        next.localTimeoutSec = num(v, 10, 290, cfg.localTimeoutSec); // shortcut: Node's fetch gives up at 300 s, stream the answer if someone needs longer
         break;
       case "model":
       case "systemPrompt":
@@ -145,7 +211,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "systemPrompts": // merged: only the models in the patch change; null = back to the default
         next.systemPrompts = { ...cfg.systemPrompts };
         for (const [model, prompt] of Object.entries(v ?? {})) {
-          if (!/^(anthropic|silk):./.test(model)) continue;
+          if (!isModelKey(model)) continue;
           if (typeof prompt === "string") next.systemPrompts[model] = prompt;
           else if (prompt === null) delete next.systemPrompts[model];
         }
@@ -184,22 +250,13 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "pressWindowMin":
         next.pressWindowMin = num(v, 1, 1440, cfg.pressWindowMin);
         break;
-      case "sttUrl": {
-        const url = cleanUrl(v);
-        if (!url) throw new Error("The speech-to-text server must be an https:// address (http:// only for localhost)");
-        next.sttUrl = url;
-        break;
-      }
       case "sttModel":
       case "visionModel":
         if (typeof v === "string") next[k] = v.trim();
         break;
-      case "visionProvider":
-        if (v === "anthropic" || v === "silk") next.visionProvider = v;
-        break;
       case "visionCapable": // merged, like systemPrompts
         next.visionCapable = { ...cfg.visionCapable };
-        for (const [model, on] of Object.entries(v ?? {})) if (/^(anthropic|silk):./.test(model)) next.visionCapable[model] = !!on;
+        for (const [model, on] of Object.entries(v ?? {})) if (isModelKey(model)) next.visionCapable[model] = !!on;
         break;
       case "mediaCap":
         next.mediaCap = Math.round(num(v, 0, 10, cfg.mediaCap));
@@ -233,6 +290,17 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
     }
   }
   // a key belongs to the server it was entered for: never send it to another one
-  if (new URL(next.sttUrl).origin !== new URL(cfg.sttUrl).origin && !patch.sttKey) next.sttKey = "";
+  for (const id of Object.keys(next.providerKeys)) {
+    const [from, to] = [urlOf(cfg, id), urlOf(next, id)];
+    const moved = from && (!to || new URL(from).origin !== new URL(to).origin);
+    if (moved && next.providerKeys[id] === cfg.providerKeys[id]) {
+      next.providerKeys = { ...next.providerKeys };
+      delete next.providerKeys[id];
+    }
+  }
+  // a model belongs to its provider
+  if (next.provider !== cfg.provider && patch.model === undefined) next.model = PROVIDERS[next.provider].model ?? "";
+  if (next.visionProvider !== cfg.visionProvider && patch.visionModel === undefined) next.visionModel = PROVIDERS[next.visionProvider].model ?? "";
+  if (next.sttProvider !== cfg.sttProvider && patch.sttModel === undefined) next.sttModel = PROVIDERS[next.sttProvider].sttModel ?? "";
   return next;
 }
