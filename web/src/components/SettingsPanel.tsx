@@ -1,8 +1,9 @@
 import { motion } from "motion/react";
-import { AtSign, Bot, Brain, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RefreshCw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
+import { AtSign, Bot, Brain, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppState, ProviderId, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { ModelPicker } from "./ModelPicker.tsx";
 import { Button, Card, Field, SecretInput, Segmented, Slider, Switch, useToast } from "./ui.tsx";
 
 export function SettingsPanel({ state, onState }: { state: AppState; onState: (s: AppState) => void }) {
@@ -17,33 +18,16 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   };
 
   const [prompt, setPrompt] = useState(c.systemPrompt);
-  const [model, setModel] = useState(c.model);
   const [tag, setTag] = useState(c.aiTag);
   const [blocked, setBlocked] = useState(c.blockedWords);
-  const [models, setModels] = useState<string[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
+  const [keyRev, setKeyRev] = useState(0); // bumped per saved key, so a replaced key reloads the model list
   const [testing, setTesting] = useState(false);
   useEffect(() => setPrompt(c.systemPrompt), [c.systemPrompt]);
-  useEffect(() => setModel(c.model), [c.model]);
   useEffect(() => setTag(c.aiTag), [c.aiTag]);
   useEffect(() => setBlocked(c.blockedWords), [c.blockedWords]);
-  useEffect(() => setModels([]), [c.provider]);
 
   const provider = state.providers[c.provider];
   const keySaved = c.has[provider.keyField];
-
-  const loadModels = async () => {
-    setLoadingModels(true);
-    try {
-      const list = await api.models();
-      setModels(list);
-      toast(`${list.length} models loaded`, "ok");
-    } catch (e) {
-      toast((e as Error).message, "error");
-    } finally {
-      setLoadingModels(false);
-    }
-  };
 
   const test = async () => {
     setTesting(true);
@@ -71,33 +55,9 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         />
         <motion.div key={c.provider} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="stack">
           <Field label={`${provider.label} API key`}>
-            <SecretInput saved={keySaved} placeholder={c.provider === "silk" ? "sk-… from silkcompute.com" : "sk-ant-…"} onSave={(v) => set({ [provider.keyField]: v })} />
+            <SecretInput saved={keySaved} placeholder={c.provider === "silk" ? "sk-… from silkcompute.com" : "sk-ant-…"} onSave={(v) => set({ [provider.keyField]: v }).then(() => setKeyRev((n) => n + 1))} />
           </Field>
-          <Field
-            label="Model"
-            right={
-              <span className="inline-actions">
-                <button className="link" onClick={loadModels} disabled={!keySaved || loadingModels}>
-                  <RefreshCw size={13} className={loadingModels ? "spin" : ""} /> load list
-                </button>
-              </span>
-            }
-          >
-            <input
-              list="model-list"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              onBlur={() => model !== c.model && set({ model })}
-              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-              placeholder={provider.defaultModel}
-              spellCheck={false}
-            />
-            <datalist id="model-list">
-              {models.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          </Field>
+          <ModelPicker key={keyRev} value={c.model} keySaved={keySaved} onPick={(model) => set({ model })} />
           <Button onClick={test} loading={testing} disabled={!keySaved}>
             <FlaskConical size={16} /> Test it
           </Button>

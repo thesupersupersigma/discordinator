@@ -25,7 +25,7 @@ export const api = {
   replyNow: (channelId: string) => call<{ ok: true }>("/api/reply-now", { channelId }),
   sendDraft: (id: string, content: string) => call<{ ok: true }>(`/api/drafts/${id}/send`, { content }),
   discardDraft: (id: string) => call<{ ok: true }>(`/api/drafts/${id}/discard`, {}),
-  models: () => call<string[]>("/api/models"),
+  models: (refresh: boolean) => call<string[]>(`/api/models${refresh ? "?refresh=1" : ""}`),
   testAi: () => call<{ text: string }>("/api/test-ai", {}),
 };
 

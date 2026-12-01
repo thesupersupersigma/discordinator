@@ -8,6 +8,7 @@
 //
 // MOCK_BAD=1 → the model's first answer contains a slur (filter retry test); MOCK_BAD=2 → always does.
 // MOCK_BAD_FORMAT=1 → when several people are waiting, ignore the <reply> block format (fallback test).
+// API key "bad-key" → the provider's /models answers 401.
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -28,6 +29,7 @@ const GUILD = "900000000000000001";
 const GENERAL = "700000000000000001";
 const sent: any[] = [];
 const prompts: any[] = [];
+let modelFetches = 0;
 const history: any[] = [
   { id: "2", channel_id: GENERAL, author: ME, content: "yo", type: 0 },
   { id: "1", channel_id: GENERAL, author: USERS.bob, content: "anyone here", type: 0 },
@@ -78,6 +80,9 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (process.env.MOCK_BAD === "2") text = "n 1 g g a";
     return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
   }
+  const isModels = /^https:\/\/api\.(anthropic\.com\/v1|silkcompute\.com)\/models/.test(url);
+  if (isModels) modelFetches++;
+  if (isModels && JSON.stringify(init?.headers ?? {}).includes("bad-key")) return j({ error: { message: "invalid x-api-key" } }, 401);
   if (url.startsWith("https://api.anthropic.com/v1/models")) return j({ data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }, { id: "claude-opus-5-5" }] });
   if (url.startsWith("https://api.silkcompute.com/models")) return j({ data: [{ id: "deepseek-v4.1-flash-1017-uncensored" }, { id: "qwen3.5-72b" }] });
   return realFetch(input, init);
@@ -131,5 +136,5 @@ createServer((req, res) => {
     return;
   }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length }, null, 2));
+  res.end(JSON.stringify({ sent, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches }, null, 2));
 }).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord/Anthropic/Silk are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));

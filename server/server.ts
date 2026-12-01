@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { complete, listModels, PROVIDERS } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
-import type { AppState } from "../shared/types.ts";
+import type { AppState, ProviderId } from "../shared/types.ts";
 import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
 import { DiscordClient, displayName, type DChannel } from "./discord.ts";
 
@@ -43,6 +43,7 @@ let dc: DiscordClient | null = null;
 let gatewayState = "closed";
 const sse = new Set<ServerResponse>();
 const logRing: unknown[] = [];
+const modelCache = new Map<ProviderId, { key: string; models: string[] }>(); // a new key invalidates its provider's entry
 
 function broadcast(event: string, data: unknown) {
   if (event === "log") {
@@ -256,8 +257,15 @@ const routes: [string, RegExp, Handler][] = [
     json(res, 200, { ok: true });
   }],
 
-  ["GET", /^\/api\/models$/, async (_q, res) => {
-    json(res, 200, await listModels(cfg.provider, cfg[PROVIDERS[cfg.provider].keyField]));
+  ["GET", /^\/api\/models$/, async (req, res) => {
+    const provider = cfg.provider;
+    const key = cfg[PROVIDERS[provider].keyField];
+    let hit = modelCache.get(provider);
+    if (hit?.key !== key || req.url?.endsWith("?refresh=1")) {
+      hit = { key, models: await listModels(provider, key) };
+      modelCache.set(provider, hit);
+    }
+    json(res, 200, hit.models);
   }],
 
   ["POST", /^\/api\/test-ai$/, async (_q, res) => {
