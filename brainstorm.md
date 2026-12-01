@@ -10,7 +10,7 @@
 > This doc is a living record. Nothing gets deleted — ideas move between
 > sections as decisions get made. Add a date when you move something.
 
-Last updated: 2026-11-30 (late)
+Last updated: 2026-11-30 (late, 3)
 
 ---
 
@@ -239,6 +239,51 @@ run produces vibes, not data.
   export + summary (time to first suspicion etc.); Experiment card in the
   panel.
 
+### 1.14 Task 02 built: how A–G work — 2026-11-30 (night)
+- **A. Rename.** Only this doc's history still says discordMCP. The `X-DMCP`
+  header and `DMCP_*` env vars keep their names (security model / tests).
+- **B. Follow-ups.** Reply chance only rolls for non-direct messages. Batch
+  answers go out back to back (typing time, or 1.5–4 s with fake typing off).
+  Supersedes the "spaced by the cooldown" and "rolls for every trigger" lines
+  in 1.11.
+- **C. Runs** (`runs.ts`). `data/runs/run-<timestamp>/`: `run.json`,
+  `events.jsonl`, `prompts/<hash>.txt`. A run left open by a restart picks up
+  again by itself. Run ids carry no name, since they end up in exports.
+  `config_change` stores values only for plain settings; keys, prompts and
+  free text are logged as "changed".
+- **D. Suspicion** (`suspicion.ts`). "Aimed at it" = ping, reply, DM, its name,
+  or (added) the message right after one of its own: "are you a bot" is
+  usually typed without a ping. The deflect instruction goes last in the
+  system prompt and says it overrides everything above, so a prompt that says
+  "deny it" doesn't win. It applies to questions, accusations and probes,
+  aimed or not, whenever the AI is about to answer one.
+  - Replies to those that repeat 6+ words in a row of the system prompt are
+    retried, then dropped. A paraphrase can't be caught by rules.
+  - "Same person asks again" has no time limit; it's counted per channel
+    since the last resume (kept in memory, so a restart clears it).
+  - A paused / taken-over channel stays that way across restarts.
+- **E. Kill switches + detectors.** Every send is checked right before it
+  leaves, after fake typing and after every rate-limit wait. Kill switches
+  can't be changed through the config API, only their own endpoint.
+  - A killed person's messages are also left out of the prompt, otherwise the
+    AI could answer them indirectly. Drafts answering them can't be sent.
+  - ■ during fake typing now stops that message too (it used to go out), and
+    a draft that fails to send comes back with the owner's edits.
+  - Crisis: "the message being answered" includes what that person wrote
+    since the account last spoke, so splitting it over two messages doesn't
+    get around the hold. Also applies to ⚡.
+  - Minors: the age is never stored. The whole message is hidden in the log
+    (toggle on or off), and ages in the AI's answer to it are masked.
+  - DM toggle off = the AI leaves DMs alone during a run, with an alert.
+- **F. Export** (`export.ts`). Every string goes through the same scrubber, so a
+  new event field can't leak by accident. Hides all known names (display,
+  username, server nickname, parts of them), the server's name, mentions and
+  anything that looks like a Discord id. A name nobody in the log goes by
+  (a made-up nickname, someone who never spoke) can't be known. CSV cells
+  can't run as Excel formulas.
+- **G. Panel.** Experiment card, alert banner + beep + Windows toast, kill
+  switch in the top bar, Alerts settings card.
+
 ---
 
 ## 2. Under Consideration
@@ -378,6 +423,12 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-11-30 (late, 3)**: Task 02 built (1.14): renamed to discordinator,
+  direct triggers always answered, back-to-back batches, experiment runs,
+  suspicion tracker, kill switches, detectors, anonymized export, Experiment
+  card. Tested against the mock and in headless Chrome only, not real Discord
+  or a real model.
 
 - **2026-11-30 (late, 2)**: Guardrails → owner-controlled kill switches +
   alerting detectors; crisis replies held for approval (1.12 update).

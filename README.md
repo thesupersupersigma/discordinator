@@ -50,6 +50,16 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 | **Block the n-word** | On by default. Tells the model not to, and checks every AI reply (spacing, leetspeak, lookalike letters). A caught reply is retried once, then dropped. Toggle it in the **Filter** card |
 | **Extra blocked words** | Your own list; same retry-then-drop behaviour |
 
+### Staying in control
+- **Kill switch** (top bar, or `Ctrl+Shift+K` while the panel is focused) stops the AI everywhere at once: queues are cleared and replies being written or typed are never sent. Only **Resume all** undoes it. Your drafts are kept.
+- **Per channel:** the stop icon on a watched channel. **Per person:** click them under **People** in the Experiment card; the AI never answers them and doesn't see what they write. All of these survive a restart.
+- **Asked if it's a bot?** The AI dodges without claiming to be human. If people keep asking (limits are in the **Alerts** card), it pauses in that channel and alerts you with a banner, a sound and a Windows notification: take over, or resume it.
+- **Alerts** for someone saying they're under 18, DMs during a run (when turned off) and replies the filter dropped. They only tell you; you decide.
+- A reply to a possible crisis message (self-harm, abuse, medical emergency) is never sent automatically. It waits in Drafts for you.
+
+### Runs
+The **Experiment** card starts and stops a named run. While one is active, messages, replies (with model, prompt version and timing), alerts and setting changes in watched channels are logged to `data/runs/` on your PC (gitignored, no token or keys). A run keeps going across restarts. **Export** writes an anonymized JSON, CSV and summary next to it: ids are hashed, names become "User 1…N". It can't know every nickname, so read it before sharing it.
+
 The model can answer `SKIP` to stay quiet. It never replies to your own messages (no infinite loops) and `@everyone`/`@here`/role pings are always suppressed.
 
 ### When several people want an answer
@@ -77,7 +87,7 @@ npm start -- --no-open       # don't open the browser
 npm run serve                # run without rebuilding the panel
 npm run dev                  # hot-reload: API on :7171 + Vite on :5173
 npm run typecheck            # tsc on server + web
-npm test                     # offline tests for the reply queue and prompts (stop npm run mock first)
+npm test                     # offline tests, about a minute (stop npm run mock first)
 npm run mock                 # offline: fake Discord + fake AI (token "good-token"), see dev/mock.ts
 ```
 
@@ -99,14 +109,19 @@ server/
   bot.ts       auto-reply engine: triggers, cooldowns, prompt building, drafts
   ai.ts        Anthropic + Silk Compute providers
   filter.ts    n-word / blocked-word output filter
+  suspicion.ts rules for messages about it being an AI, and when to pause
+  detectors.ts under-18 and crisis rules
+  runs.ts      run logging and summary
+  export.ts    anonymized export
+  notify.ts    Windows notification
   config.ts    load/save/validate config.json
 shared/
   types.ts     types shared by server + panel
 web/
   src/         React panel (App, components/, styles.css)
 dev/
-  mock.ts      offline test harness (fake Discord REST/gateway, Anthropic, Silk); uses a temp config
-  test-queue.ts  npm test
+  mock.ts      offline test harness (fake Discord REST/gateway, Anthropic, Silk); uses a temp config and data folder
+  test-*.ts    npm test (harness.ts is shared by them)
 brainstorm.md  design doc / decision log
 CLAUDE.md      rules for Claude Code sessions (task prompts go in prompts/, gitignored)
 ```
