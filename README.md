@@ -1,6 +1,6 @@
 # discordinator
 
-A localhost control panel that lets **Claude** (Anthropic API) or a **Silk Compute** model reply in Discord as you. Paste your token, click the channels you want it to watch, pick a brain, hit play.
+A localhost control panel that lets an AI model reply in Discord as you: Claude, any of the big API providers, or a model running on your own PC. Paste your token, click the channels you want it to watch, pick a brain, hit play.
 
 Everything is TypeScript: a zero-dependency Node server (`server/`) plus a React + Motion panel (`web/`).
 
@@ -22,7 +22,7 @@ npm start
 
 1. Paste your Discord token and hit **Connect**.
 2. Pick a server on the left rail and click a channel (the eye lights up green = watched). DMs are under the 💬 button.
-3. In **Brain**, pick Anthropic or Silk Compute, paste the API key, and hit **Test it**.
+3. In **Brain**, pick a provider, paste its API key (local models need none), pick a model, and hit **Test it**.
 4. Hit the big ▶ button.
 
 ### Getting your token
@@ -51,7 +51,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 | **Send as a reply** | Uses Discord's reply arrow on the triggering message |
 
 | **Block the n-word** | On by default. Tells the model not to, and checks every AI reply (spacing, leetspeak, lookalike letters). A caught reply is retried once, then dropped. Toggle it in the **Filter** card |
-| **Extra blocked words** | Your own list; same retry-then-drop behaviour |
+| **Extra blocked words** | Your own list; same retry-then-drop behaviour. Whole words, leetspeak included: `ass` doesn't catch "class". `*ass*` matches anywhere, `ass*` / `*ass` at one end |
 
 ### Staying in control
 - **Kill switch** (top bar, or `Ctrl+Shift+K` while the panel is focused) stops the AI everywhere at once: queues are cleared and replies being written or typed are never sent. Only **Resume all** undoes it. Your drafts are kept.
@@ -71,7 +71,7 @@ Pings, replies to you and DMs queue up per channel while the AI is busy or cooli
 ### Split replies and edits
 - The first message is the Discord reply, the rest are plain messages, each with its own "is typing…" and a short pause. The AI tag goes on the last one, and the cooldown counts from it.
 - The kill switches, a pause and ■ are checked before every message: the rest of a stopped burst is never sent. Pings that come in meanwhile wait until it's done.
-- The filter reads the messages one by one and as one, so a word split across two is caught. An edit it blocks is skipped and the message stays as it was sent.
+- The filter reads the messages one by one and as one: a slur split across them is caught, and so is a blocked word spelled out over one-word messages. An edit it blocks is skipped and the message stays as it was sent.
 - In **Drafts** each message has its own box; move, remove or add some, and change or remove an edit.
 - The app never edits on its own. To get edits, ask for them in your prompt. The default prompt says "One message only", so change that line if you want more bursts.
 - When other people edit a message, the AI sees the new text. An edit never triggers a reply.
@@ -81,8 +81,8 @@ The AI can understand what people post. Everything is in the **Media** card: a m
 
 | What | Needs | Without it |
 |---|---|---|
-| **Voice messages, audio** | a speech-to-text server and its key: Groq, OpenAI, Silk (if its list has such a model) or your own, e.g. a local whisper server (no key needed) | `[attached: voice-message.ogg]` |
-| **Images, stickers** | a main model that can see, or a vision model (Claude Haiku by default, uses your Anthropic key) that describes them | `[attached: meme.png]` |
+| **Voice messages, audio** | a speech-to-text provider: OpenAI, OpenRouter, Groq, Together, Mistral, DeepInfra, a custom server or a local one (no key needed) | `[attached: voice-message.ogg]` |
+| **Images, stickers** | a main model that can see, or a vision model from any provider (Claude Haiku by default, needs an Anthropic key) that describes them | `[attached: meme.png]` |
 | **GIFs** | same; only their thumbnail is seen unless ffmpeg is installed | `[attached: …]` or just the link |
 | **Videos** | a vision model; frames and sound need ffmpeg, else it's the thumbnail | `[video]` or `[attached: …]` |
 
@@ -99,10 +99,27 @@ The AI can understand what people post. Everything is in the **Media** card: a m
 Placeholders: `{username}`, `{where}`, `{channel}`, `{server}`.
 
 ### Providers
-- **Anthropic** — `https://api.anthropic.com/v1/messages`, key from console.anthropic.com. Default model `claude-haiku-5-5` (fast and cheap).
-- **Silk Compute** — OpenAI-compatible `https://api.silkcompute.com/chat/completions`, key from silkcompute.com. Default model `deepseek-v4.1-flash-1017-uncensored`.
+The main model, the vision model and speech-to-text each have their own provider. Each provider keeps its own key, which is only ever sent to that provider. **get a key** next to the key field opens the right page; **API keys** in the Brain card removes saved ones.
 
-**Model** is a searchable dropdown. It loads the provider's list once a key is saved (**refresh** re-fetches it); the last item lets you type a custom model ID.
+| | |
+|---|---|
+| **Cloud** | Anthropic · OpenAI · Silk Compute · OpenRouter · Groq · Together AI · Fireworks · DeepSeek · Mistral · xAI · Google Gemini · Cerebras · DeepInfra · Perplexity |
+| **Local** | LM Studio · Ollama · llama.cpp server · KoboldCpp · Jan · vLLM · text-generation-webui · LocalAI; for speech-to-text also whisper.cpp server and Speaches |
+| **Custom** | two slots for any OpenAI-compatible server: a name, an address (https://, or http:// on this PC) and a key if it needs one |
+
+**Model** is a searchable dropdown. It loads the provider's list by itself (**refresh** re-fetches it); the last item lets you type a custom model ID. If a reasoning model answers nothing, raise **Max reply tokens**: its thinking counts too.
+
+### Local models
+Free, private, no API key.
+1. Install [LM Studio](https://lmstudio.ai) or [Ollama](https://ollama.com).
+2. Get a model: download and load one in LM Studio, then start the server in its **Developer** tab, or run `ollama pull llama3.2`.
+3. In **Brain**, hit **Scan for local servers** and then **use it**, or pick it in the Provider dropdown. Then pick the model.
+
+- The scan only looks at the usual ports of this PC. On another port, change the address; changing it forgets that provider's key.
+- **Wait for local models** is how long one may take (up to 290 s). "is typing…" stays up meanwhile.
+- If it isn't running, the log says so and that reply is skipped.
+- Pictures: pick a vision model (LLaVA, Qwen-VL, Gemma…) and tick "can see pictures", or use it under **Vision**.
+- Voice: pick whisper.cpp, Speaches or another local server under **Speech-to-text**. Install ffmpeg too: most of them only read WAV.
 
 ---
 
@@ -119,7 +136,7 @@ npm test                     # offline tests, about three minutes (stop npm run 
 npm run mock                 # offline: fake Discord + fake AI (token "good-token"), see dev/mock.ts
 ```
 
-Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `ANTHROPIC_API_KEY`, `SILK_API_KEY`, `STT_API_KEY`, `PORT`.
+Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `PORT`, and one per cloud provider: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SILK_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `CEREBRAS_API_KEY`, `DEEPINFRA_API_KEY`, `PERPLEXITY_API_KEY`. `STT_API_KEY` (older) is the key of the selected speech-to-text provider.
 
 ### Secrets
 By default your token and API keys live **in memory only** and are forgotten when the server stops. Turn on **Remember token & keys** to save them in `config.json` (gitignored). Non-secret settings (prompt, sliders, watched channels) are always saved there.
@@ -135,7 +152,8 @@ server/
   server.ts    HTTP API + SSE + static panel, CLI flags
   discord.ts   Discord REST + gateway client (no deps; Node's built-in fetch/WebSocket)
   bot.ts       auto-reply engine: triggers, cooldowns, prompt building, drafts
-  ai.ts        Anthropic + Silk Compute providers
+  providers.ts every AI provider: one entry each
+  ai.ts        talks to them
   split.ts     one answer → several messages and edits
   media.ts     pictures, GIFs, videos, voice messages → text; cache and limits
   ffmpeg.ts    optional: frames and sound out of videos and GIFs
@@ -152,7 +170,7 @@ shared/
 web/
   src/         React panel (App, components/, styles.css)
 dev/
-  mock.ts      offline test harness (fake Discord REST/gateway, Anthropic, Silk); uses a temp config and data folder
+  mock.ts      offline test harness (fake Discord REST/gateway and AI providers); uses a temp config and data folder and ignores real keys
   test-*.ts    npm test (harness.ts is shared by them)
 brainstorm.md  design doc / decision log
 CLAUDE.md      rules for Claude Code sessions (task prompts go in prompts/, gitignored)

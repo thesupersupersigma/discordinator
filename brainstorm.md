@@ -414,6 +414,45 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   optional `*wildcard*`), fixing "was" + "sure" tripping a blocked "ass"
   (found after Task 04).
 
+### 1.20 Task 05 built: how A–F work — 2026-12-01
+- **A. Registry** (`providers.ts`). One entry per provider: address, key page, paths, quirks. Adding one is one
+  entry. Addresses, auth, paths and key pages checked on **2026-12-01** against the official docs or source, plus
+  unauthenticated requests to the cloud ones (a 401 shows the path exists). **No provider was tried with a real key.**
+  What differs from the task:
+  - Perplexity ended Sonar Chat Completions support on 2026-09-27. Its Orchestrator API is the OpenAI-style one now.
+  - llama.cpp's server listens on **9931** by default now, not 8080. Together's address is `api.together.ai`.
+  - whisper.cpp answers on `/inference`, not `/audio/transcriptions`, and has no model list.
+  - Speech-to-text that's documented and OpenAI-style: OpenAI, OpenRouter, Groq, Together, Mistral, DeepInfra. Silk
+    answers 404 there, xAI has its own format, Fireworks no longer documents one, and DeepSeek, Gemini, Cerebras and
+    Perplexity have none. LM Studio and Jan don't either.
+  - OpenAI, Groq, xAI and Cerebras get `max_completion_tokens`: they call `max_tokens` deprecated, and OpenAI's
+    reasoning models refuse it.
+  - OpenRouter's `HTTP-Referer` / `X-Title` aren't sent: they're optional and only list the app in public rankings.
+  - Found on the way: Silk's docs say DeepSeek V4.1 Flash and GLM-5.3 Flash **take images** (GLM-5.3 doesn't), so
+    "can see pictures" may be worth ticking. Supersedes "treat them as text-only" in 1.17 if it works in practice.
+- **B. Keys.** `providerKeys`, merged by the panel; the browser only gets booleans. Old configs migrate when loaded:
+  a speech-to-text server that isn't a known provider becomes "Custom" with its address and key. If the old address
+  can't be read, its key is dropped, because nobody knows whose it was.
+  - A key only goes to its own address: requests to providers now refuse redirects, and changing the host or port of
+    a local or custom provider forgets its key.
+  - Env vars `<PROVIDER>_API_KEY` for cloud providers only (`OLLAMA_API_KEY` is for ollama.com, and an editable
+    address shouldn't get a key from the environment). `STT_API_KEY` still works. Env values used to be written to
+    config.json with Remember on, against what 1.8 says; now they aren't.
+  - Two custom slots, since a migrated speech-to-text server can take the first one.
+- **C. One code path** (`ask` in `ai.ts`) for chat, captions, speech-to-text and lists. Cloud models get 120 s.
+- **E. Local.** Wait for local models: 10–290 s, default 240 (Node's fetch gives up at 300 s without streaming). Media
+  waits as long if a local model does that work. "is typing…" stays up while a local model writes, only when the
+  answer is going to be sent by itself: not for drafts, crisis holds or stopped channels. Audio for local servers is
+  converted to WAV first if ffmpeg is there, most only read that.
+  - The scan asks `/v1/models` on the presets' ports, on localhost and 127.0.0.1, without any key. whisper.cpp and an
+    older llama.cpp on :8080 can't be told apart from LocalAI; the latter works under that name too.
+- **F. Blocked words** match whole words; `*` at either end lifts that. Word edges are judged before "!" turns into
+  "i", so "ass!" is caught. Parts are joined with a space; only messages of one word each are also read glued ("foo",
+  "bar"), so a word spelled out over several messages is still caught. The n-word check is unchanged.
+- **Mock.** Fakes every provider and some local servers, refuses everything else (real local servers too), and now
+  drops `*_API_KEY` and `DISCORD_TOKEN` from its environment. While building this, a failing test printed the owner's
+  real `SILK_API_KEY` into the Claude Code session because it was set in the shell. It isn't in any commit.
+
 ---
 
 ## 2. Under Consideration
@@ -554,6 +593,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (later, 3)**: Task 05 built (1.20): 24 providers and two custom slots from a dropdown, keys per provider, local models with a
+  scan, whole-word blocked words. Tested against the mock and in headless Chrome only: no real keys, no real local
+  servers, no real Discord.
 
 - **2026-12-01**: Task 04 built (split messages + edits). Task 05 widened:
   local model servers + blocked-word whole-word fix.
