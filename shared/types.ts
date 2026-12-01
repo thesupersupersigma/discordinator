@@ -9,7 +9,7 @@ export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 // ---------- experiment runs ----------
 export type SuspicionLevel = "hint" | "question" | "accusation" | "probe";
 export type EventType =
-  | "message_in" | "message_in_edit" | "message_out" | "message_edit" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end";
+  | "message_in" | "message_in_edit" | "message_out" | "message_out_manual" | "message_edit" | "message_delete" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end";
 
 export interface RunInfo {
   id: string;
@@ -198,6 +198,16 @@ export interface LogEntry {
   t: number;
   level: LogLevel;
   text: string;
+  msg?: LogMessage;
+}
+
+/** The Discord message a log line is about. */
+export interface LogMessage {
+  id: string;
+  by: "ai" | "you" | "them"; // you = typed by hand
+  burst: string | null; // set when the reply has several messages
+  tint: 0 | 1; // alternates per reply
+  deleted: boolean;
 }
 
 export interface MeUser {

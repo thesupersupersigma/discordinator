@@ -1,7 +1,7 @@
 // Debug echo, the account's own messages, deleting. Offline, part of npm test.
 import assert from "node:assert/strict";
 import type { Config } from "../shared/types.ts";
-import { cfg, engine, fire, GENERAL, logged, MEMES, mock, outs, runs, sleep, test, until } from "./harness.ts";
+import { cfg, engine, fire, GENERAL, logged, logs, MEMES, mock, outs, remove, runs, say, sleep, test, until } from "./harness.ts";
 const { applyPatch, publicConfig } = await import("../server/config.ts");
 const { readEvents, runDir } = await import("../server/runs.ts");
 const { exportRun } = await import("../server/export.ts");
@@ -154,6 +154,149 @@ await test("settings are validated", {}, () => {
   assert.deepEqual(applyPatch(cfg, toLounge).debugChannel, toLounge.debugChannel);
   assert.equal(applyPatch({ ...cfg, ...toLounge }, { debugChannel: null }).debugChannel, null);
   assert.ok(publicConfig(cfg));
+});
+
+process.stdout.write("\nown messages and deleting\n");
+
+const removed = async () => (await mock()).removed.map((r) => r.id);
+const own = () => outs().map((l) => l.msg!);
+
+await test("AI-sent and hand-typed messages are told apart, in the log and in the run", {}, async () => {
+  const id = start();
+  await fire("bob", "yo");
+  await until("answered", () => outs().length === 1);
+  const mine = await say("actually nvm");
+  await sleep(150);
+  assert.deepEqual(own().map((m) => m.by), ["ai", "you"]);
+  assert.equal(own()[1].id, mine);
+  assert.deepEqual([only(id, "message_out").length, only(id, "message_out_manual").map((e) => [e.messageId, e.content])], [1, [[mine, "actually nvm"]]]);
+  assert.equal(runs.live()!.summary.messagesOut, 1, "hand-typed ones aren't the AI's");
+  exportRun(id, false);
+  assert.ok(!readFileSync(join(runDir(id), "export", "events.json"), "utf8").includes("nvm"), "exports without text leave it out");
+});
+
+await test("hand-typed messages never trigger a reply and are logged while the owner has taken over", { trigger: "all" }, async (t) => {
+  const id = start();
+  engine.killChannel(GENERAL);
+  await say("i got this");
+  await sleep(250);
+  assert.deepEqual([(await t.sent()).length, only(id, "message_out_manual").length], [0, 1]);
+});
+
+await test("an age the owner repeats by hand isn't stored", {}, async () => {
+  const id = start();
+  await fire("bob", "im 13", "");
+  await say("wait youre 13??");
+  assert.equal(only(id, "message_out_manual")[0].content, "wait youre #??");
+});
+
+await test("bursts share a tint, the next one gets the other", {}, async () => {
+  process.env.MOCK_BODY = "a\n|||\nb";
+  await fire("bob", "yo");
+  await until("burst", () => outs().length === 2);
+  await fire("bob", "yo");
+  await until("burst", () => outs().length === 4);
+  const [a, b, c, d] = own();
+  assert.ok(a.burst && a.burst === b.burst && c.burst === d.burst && a.burst !== c.burst);
+  assert.ok(a.tint === b.tint && c.tint === d.tint && a.tint !== c.tint);
+});
+
+await test("delete button: AI and manual messages, with a DELETE call and an event; nobody else's", {}, async () => {
+  const id = start();
+  const bobs = await fire("bob", "yo");
+  await until("answered", () => outs().length === 1);
+  const mine = await say("hi");
+  const ai = own()[0].id;
+  assert.equal(await engine.deleteMessage(ai, false), 1);
+  assert.equal(await engine.deleteMessage(mine, true), 1);
+  assert.ok((await removed()).includes(ai) && (await removed()).includes(mine));
+  assert.deepEqual(only(id, "message_delete").map((e) => [e.messageId, e.by, e.deletedBy]), [[ai, "ai", "owner"], [mine, "you", "owner"]], "once each, also with the gateway telling it again");
+  await assert.rejects(engine.deleteMessage(bobs, false), /isn't a message this account sent/);
+  await assert.rejects(engine.deleteMessage("99999", false), /isn't a message this account sent/);
+});
+
+await test("a delete Discord refuses isn't shown as deleted; one that's already gone is fine", {}, async () => {
+  const mine = await say("hi");
+  const f = globalThis.fetch;
+  globalThis.fetch = (async (u: any, i: any) => (i?.method === "DELETE" ? new Response('{"message":"nope"}', { status: 403 }) : f(u, i))) as typeof fetch;
+  await assert.rejects(engine.deleteMessage(mine, false), /nope/).finally(() => (globalThis.fetch = f));
+  assert.ok(!logged("deleted one of your"));
+  globalThis.fetch = (async (u: any, i: any) => (i?.method === "DELETE" ? new Response('{"message":"Unknown Message"}', { status: 404 }) : f(u, i))) as typeof fetch;
+  await engine.deleteMessage(mine, false).finally(() => (globalThis.fetch = f));
+  assert.ok(logged("deleted one of your"));
+});
+
+await test("deleting a message cancels its pending edit", {}, async () => {
+  process.env.MOCK_BODY = "teh\n<edit>the</edit>";
+  const before = (await mock()).patched.length;
+  await fire("bob", "yo");
+  await until("sent", () => outs().length === 1);
+  await engine.deleteMessage(own()[0].id, false);
+  await until("cancelled", () => logged("edit cancelled: part 1/1 was deleted"));
+  assert.equal((await mock()).patched.length, before);
+});
+
+await test("delete whole burst: also halfway through, the rest is never sent", {}, async (t) => {
+  engine.partGapMs = () => 400;
+  process.env.MOCK_BODY = "a\n|||\nb\n|||\nc";
+  await fire("bob", "yo");
+  await until("2 parts", () => outs().length === 2);
+  assert.equal(await engine.deleteMessage(own()[0].id, true), 2);
+  await sleep(700);
+  assert.deepEqual([(await t.sent()).length, logs.filter((l) => l.level === "error")], [2, []]);
+  process.env.MOCK_BODY = "fine";
+  await fire("bob", "still there?");
+  await until("works again", () => outs().length === 3);
+});
+
+await test("delete whole burst: a draft's unsent rest doesn't come back", { sendMode: "draft" }, async (t) => {
+  engine.partGapMs = () => 400;
+  process.env.MOCK_BODY = "a\n|||\nb";
+  await fire("bob", "yo");
+  await until("drafted", () => engine.drafts.size === 1);
+  const sending = engine.sendDraft([...engine.drafts.keys()][0]);
+  await until("1 part", () => outs().length === 1);
+  await engine.deleteMessage(own()[0].id, true);
+  await sending;
+  assert.deepEqual([(await t.sent()).length, engine.drafts.size], [1, 0]);
+});
+
+await test("MESSAGE_DELETE by anyone: out of the queue and the context, logged, one event", { cooldownSec: 0.4 }, async (t) => {
+  const id = start();
+  await fire("bob", "yo");
+  await until("answered", () => outs().length === 1);
+  const gone = await fire("alice", "delete me PLEASE");
+  await fire("carl", "keep me");
+  await remove(gone);
+  await until("answered", () => outs().length === 2);
+  const prompt = JSON.stringify((await mock()).lastPrompt);
+  assert.ok(prompt.includes("keep me") && !prompt.includes("PLEASE"));
+  assert.deepEqual(only(id, "message_delete").map((e) => [e.messageId, e.deletedBy, e.names[0]]), [[gone, "unknown", "Alice"]]);
+  assert.ok(logged("a message from Alice was deleted"));
+  await remove(own()[0].id); // a moderator, or the owner in the Discord app
+  assert.deepEqual(only(id, "message_delete").at(-1)!.by, "ai");
+  await remove("1"); // one nobody has seen
+  assert.equal(only(id, "message_delete").length, 2);
+  assert.equal((await t.sent()).length, 2);
+});
+
+await test("a moderator deleting several at once", {}, async () => {
+  const a = await fire("bob", "one", "");
+  const b = await fire("bob", "two", "");
+  await remove(`&ids=${a},${b}`);
+  assert.equal(logs.filter((l) => l.text.includes("a message from Bob was deleted")).length, 2);
+});
+
+await test("a crisis message that's deleted still holds the reply", {}, async (t) => {
+  await engine.replyNow(GENERAL); // the account spoke last
+  const m = await fire("bob", "i want to kill myself", "");
+  await remove(m);
+  await fire("bob", "hey", "mention=1");
+  await until("held", () => engine.drafts.size === 1);
+  assert.deepEqual([[...engine.drafts.values()][0].held, (await t.sent()).length], [true, 1]);
+  await say("hey, you ok?");
+  await fire("bob", "yeah thanks", "mention=1");
+  await until("normal again once the account has spoken", () => outs().length === 3);
 });
 
 process.exit();

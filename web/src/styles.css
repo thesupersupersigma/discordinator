@@ -324,7 +324,7 @@ select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 /* ---------- log ---------- */
 .log { flex: 1 0 260px; overflow: hidden; }
 .log-scroll { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 12px; display: flex; flex-direction: column; gap: 2px; margin: -4px -6px; padding: 4px 6px; }
-.log-line { display: grid; grid-template-columns: auto auto 1fr; gap: 9px; align-items: baseline; padding: 3px 6px; border-radius: 6px; }
+.log-line { display: grid; grid-template-columns: auto auto 1fr auto; gap: 9px; align-items: baseline; padding: 3px 6px; border-radius: 6px; }
 .log-line:hover { background: var(--surface-2); }
 .log-time { color: var(--muted); }
 .log-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 0 5px; border-radius: 4px; min-width: 38px; text-align: center; }
@@ -336,6 +336,17 @@ select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .lvl-in .log-tag { color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
 .lvl-out .log-tag { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .lvl-out .log-text { color: #c7f5e0; }
+/* the account's own messages: two blues, each with a second tint so replies next to each other can be told apart */
+.mine-ai, .mine-ai:hover { background: #1e3a8a; }
+.mine-ai.tint-1, .mine-ai.tint-1:hover { background: #284a9e; }
+.mine-you, .mine-you:hover { background: #155e75; }
+.log-line.mine-ai .log-time, .log-line.mine-you .log-time { color: #cbd5e1; }
+.log-line.mine-ai .log-text, .log-line.mine-you .log-text { color: #f8fafc; }
+.log-line.mine-ai .log-tag, .log-line.mine-you .log-tag { color: #f8fafc; background: rgba(0, 0, 0, 0.35); }
+.log-line.deleted .log-words { text-decoration: line-through; }
+.log-gone { font-weight: 700; }
+.log-actions { display: flex; }
+.log-actions .icon-btn { width: 24px; height: 24px; color: #e2e8f0; }
 .lvl-ai .log-tag { color: var(--bg); background: #cbd5e1; }
 
 /* ---------- toasts ---------- */

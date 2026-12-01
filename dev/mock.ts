@@ -13,6 +13,8 @@
 // MOCK_BAD_FORMAT=1 → when several people are waiting, ignore the <reply> block format (fallback test).
 // API key "bad-key" → the provider's /models answers 401.
 //   curl "localhost:7999/edit?id=12&text=yo"               → someone edits that message
+//   curl "localhost:7999/delete?id=12"                     → someone deletes it (ids=12,13 → a moderator deletes several)
+//   curl "localhost:7999/say?text=yo"                      → you type that yourself in the Discord app (channel= too)
 //
 // MOCK_BODY="a\n|||\nb" → what each reply says (inside the <reply> blocks too, unlike MOCK_TEXT).
 // MOCK_TEXT="hey" → the model always answers that. MOCK_429=1 → Discord rate limits every send.
@@ -46,6 +48,7 @@ const CHANNELS: Record<string, string> = { general: GENERAL, memes: "70000000000
 const sent: any[] = [];
 const prompts: any[] = [];
 const patched: any[] = []; // message edits sent to Discord
+const removed: { id: string; channel_id: string }[] = []; // messages the app deleted
 const typing: number[] = []; // when "is typing…" was sent
 const stt: any[] = []; // speech-to-text requests
 const captions: any[] = []; // requests to the vision model
@@ -91,6 +94,15 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (p === "/guilds/900000000000000002/channels") return j([{ id: "710000000000000001", type: 0, name: "scripting", position: 0 }]);
     if (p === "/users/@me/channels") return j([{ id: "600000000000000001", type: 1, recipients: [USERS.bob], last_message_id: "5" }]);
     const chan = [...Object.values(CHANNELS), "700000000000000003"].find((id) => p.startsWith(`/channels/${id}/messages`));
+    if (chan && init?.method === "DELETE") {
+      const id = p.split("/").at(-1)!;
+      const i = history.findIndex((m) => m.id === id && m.channel_id === chan);
+      if (i < 0) return j({ message: "Unknown Message" }, 404);
+      removed.push({ id, channel_id: chan });
+      history.splice(i, 1);
+      G.__ws?.push({ op: 0, t: "MESSAGE_DELETE", s: ++seq, d: { id, channel_id: chan, guild_id: GUILD } });
+      return new Response(null, { status: 204 });
+    }
     if (chan && !["POST", "PATCH"].includes(init?.method)) return j(history.filter((m) => m.channel_id === chan).slice(0, 50));
     if (p.endsWith("/typing")) {
       typing.push(Date.now());
@@ -257,6 +269,22 @@ createServer((req, res) => {
     res.end(JSON.stringify({ fired: msg.id }));
     return;
   }
+  if (u.pathname === "/say") {
+    const channel = u.searchParams.get("channel") ?? "general";
+    const msg = { id: String(nextId++), channel_id: CHANNELS[channel] ?? GENERAL, ...(channel === "dm" ? {} : { guild_id: GUILD }), author: ME, content: u.searchParams.get("text"), nonce: String(nextId), type: 0, timestamp: new Date().toISOString() };
+    history.unshift(msg);
+    G.__ws?.push({ op: 0, t: "MESSAGE_CREATE", s: ++seq, d: structuredClone(msg) });
+    res.end(JSON.stringify({ fired: msg.id }));
+    return;
+  }
+  if (u.pathname === "/delete") {
+    const ids = (u.searchParams.get("ids") ?? u.searchParams.get("id") ?? "").split(",");
+    const [first] = history.filter((m) => ids.includes(m.id));
+    for (const id of ids) history.splice(history.findIndex((m) => m.id === id), 1);
+    G.__ws?.push(ids.length > 1 ? { op: 0, t: "MESSAGE_DELETE_BULK", s: ++seq, d: { ids, channel_id: first.channel_id } } : { op: 0, t: "MESSAGE_DELETE", s: ++seq, d: { id: ids[0], channel_id: first.channel_id } });
+    res.end("{}");
+    return;
+  }
   if (u.pathname === "/edit") {
     const msg = history.find((m) => m.id === u.searchParams.get("id"));
     msg.content = u.searchParams.get("text");
@@ -266,5 +294,5 @@ createServer((req, res) => {
     return;
   }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, patched, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
+  res.end(JSON.stringify({ sent, patched, removed, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
 }).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord and every AI provider are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));

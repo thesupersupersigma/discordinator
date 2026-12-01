@@ -24,6 +24,7 @@ export const api = {
   run: (running: boolean) => call<AppState>("/api/run", { running }),
   replyNow: (channelId: string) => call<{ ok: true }>("/api/reply-now", { channelId }),
   sendDraft: (id: string, parts: Part[]) => call<{ ok: true }>(`/api/drafts/${id}/send`, { parts }),
+  deleteMessage: (id: string, burst: boolean) => call<{ deleted: number }>(`/api/messages/${id}/delete`, { burst }),
   discardDraft: (id: string) => call<{ ok: true }>(`/api/drafts/${id}/discard`, {}),
   alert: (id: string, action: "dismiss" | "takeover" | "pause" | "resume") => call<AppState>(`/api/alerts/${id}/${action}`, {}),
   kill: (scope: "all" | "channel" | "user", on: boolean, who?: { id: string; name?: string }) => call<AppState>(`/api/kill/${scope}`, { id: who?.id, name: who?.name, on }),
@@ -52,6 +53,10 @@ export function useLive(onAlert: (a: Alert) => void) {
     es.addEventListener("state", (e) => setState(JSON.parse(e.data) as AppState));
     es.addEventListener("backlog", (e) => setLogs((JSON.parse(e.data) as LogEntry[]).map(tag)));
     es.addEventListener("log", (e) => setLogs((l) => [...l.slice(-299), tag(JSON.parse(e.data) as LogEntry)]));
+    es.addEventListener("deleted", (e) => {
+      const ids = JSON.parse(e.data) as string[];
+      setLogs((l) => l.map((x) => (x.msg && ids.includes(x.msg.id) ? { ...x, msg: { ...x.msg, deleted: true } } : x)));
+    });
     es.addEventListener("drafts", (e) => setState((s) => s && { ...s, drafts: JSON.parse(e.data) as Draft[] }));
     es.addEventListener("live", (e) => setState((s) => s && { ...s, live: JSON.parse(e.data) as Live }));
     es.addEventListener("alert", (e) => onAlert(JSON.parse(e.data) as Alert));

@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { complete, type Picture } from "./ai.ts";
 import { isLocal, labelOf } from "./providers.ts";
-import type { Alert, Config, Draft, Live, LogLevel, Part, Person, StopReason, WatchedChannel } from "../shared/types.ts";
+import type { Alert, Config, Draft, Live, LogLevel, LogMessage, Part, Person, StopReason, WatchedChannel } from "../shared/types.ts";
 import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
 import { checkBurst, checkText, maskForLog, parseBlockedWords } from "./filter.ts";
 import { hideAges, inCrisis, minorSignal } from "./detectors.ts";
@@ -99,6 +99,7 @@ function checkParts(v: unknown): Part[] {
 
 /** How a message came to be; logged with it when it's finally sent. */
 interface Origin {
+  burst: string;
   prompt: string;
   provider: string;
   model: string;
@@ -133,6 +134,12 @@ export class Engine {
   private receivedAt = new WeakMap<DMessage, number>();
   private seen = new Map<string, DMessage>(); // other people's latest messages, the same objects as in the queue: an edit changes those too
   private wasCrisis = new Set<string>(); // ids of messages that were about a crisis before they were edited
+  private mine = new Map<string, { channelId: string; by: "ai" | "you"; burst: string | null }>(); // the account's latest messages
+  private deleted = new Set<string>(); // ids of messages that are gone
+  private unsending = new Set<string>(); // ids being deleted by the owner
+  private cutBursts = new Set<string>(); // replies the owner deleted: what isn't sent yet, stays unsent
+  private deletedCrisis = new Map<string, Set<string>>(); // channel → who deleted a crisis message since the account last spoke
+  private tint: 0 | 1 = 0;
   private inflight = new Set<{ channelId: string; ctrl: AbortController }>(); // generations and sends; aborted ones never reach Discord
   private suspects = new Map<string, Suspect[]>(); // per channel, since the last resume
   private lastAuthor = new Map<string, string>(); // per channel
@@ -169,8 +176,8 @@ export class Engine {
   }
 
   /** `hush`: comes from the under-18 or crisis detector. `quiet`: about the debug echo itself. */
-  log(level: LogLevel, text: string, { hush = false, quiet = false } = {}) {
-    this.emit("log", { t: Date.now(), level, text });
+  log(level: LogLevel, text: string, { hush = false, quiet = false, msg }: { hush?: boolean; quiet?: boolean; msg?: LogMessage } = {}) {
+    this.emit("log", { t: Date.now(), level, text, ...(msg && { msg }) });
     if (!quiet) this.echo.push(level, text, this.here.getStore() ?? null, hush);
     const tag = level.toUpperCase().padEnd(5);
     console.log(`[${new Date().toLocaleTimeString()}] ${tag} ${text}`);
@@ -431,8 +438,7 @@ export class Engine {
     const me = dc.user;
     if (isDebug(m, me)) return;
     const afterMe = this.lastAuthor.get(w.id) === me.id; // said right after the account spoke, so likely about it
-    if (m.author.id === me.id) this.lastAuthor.set(w.id, me.id);
-    if (m.author.id === me.id) return; // never reply to yourself (infinite loop guard)
+    if (m.author.id === me.id) return this.own(w, m, dc); // never reply to yourself (infinite loop guard)
     if (cfg.ignoreBots && m.author.bot) return;
     if (m.type !== undefined && m.type !== 0 && m.type !== 19) return; // only normal msgs + replies
 
@@ -446,7 +452,7 @@ export class Engine {
     const repliedToMe = m.referenced_message?.author?.id === me.id;
     const mentioned = pinged || repliedToMe;
     const why = pinged ? "  ← pinged you" : repliedToMe ? "  ← replied to you" : "";
-    this.log("in", `${channelLabel(w)} — ${displayName(m.author)}: ${this.text(m) || "(empty)"}${why}`);
+    this.log("in", `${channelLabel(w)} — ${displayName(m.author)}: ${this.text(m) || "(empty)"}${why}`, { msg: { id: m.id, by: "them", burst: null, tint: 0, deleted: false } });
     this.lastAuthor.set(w.id, m.author.id);
     this.people.delete(m.author.id);
     this.people.set(m.author.id, { id: m.author.id, name: displayName(m.author) });
@@ -508,6 +514,78 @@ export class Engine {
     } else {
       await this.work(w, () => this.respond(w, [m]));
     }
+  }
+
+  /** The account's own message: the AI's are logged where they're sent, so this is about what the owner types. */
+  private own(w: WatchedChannel, m: DMessage, dc: DiscordClient) {
+    this.spoke(w.id, m.author.id);
+    if (dc.sentHere(m) || (m.type !== undefined && m.type !== 0 && m.type !== 19)) return;
+    const text = this.text(m);
+    this.remember(m.id, { channelId: w.id, by: "you", burst: null });
+    const aboutAge = [...this.seen.values()].some((s) => s.channel_id === w.id && minorSignal(this.text(s)));
+    this.log("out", `${channelLabel(w)} — you: ${text || "(empty)"}`, { hush: aboutAge, msg: { id: m.id, by: "you", burst: null, tint: 0, deleted: false } });
+    const ref = m.referenced_message;
+    this.runs.event("message_out_manual", w.id, { messageId: m.id, content: aboutAge ? hideAges(text) : text, replyToMessageId: ref?.id ?? null });
+    this.pushLive();
+  }
+
+  private spoke(channelId: string, me: string) {
+    this.lastAuthor.set(channelId, me);
+    this.deletedCrisis.delete(channelId);
+  }
+
+  private remember(id: string, what: { channelId: string; by: "ai" | "you"; burst: string | null }) {
+    this.mine.set(id, what);
+    if (this.mine.size > 500) this.mine.delete(this.mine.keys().next().value!); // the panel's log is shorter than that
+  }
+
+  /** The delete button. With `whole`, every message of that reply, including the ones not sent yet. Returns how many are gone. */
+  async deleteMessage(id: string, whole: boolean) {
+    const dc = this.getDc();
+    const m = this.mine.get(id);
+    if (!dc?.user) throw new Error("Not connected to Discord");
+    if (!m) throw new Error("That isn't a message this account sent lately");
+    if (whole && m.burst) this.cutBursts.add(m.burst);
+    const ids = whole && m.burst ? [...this.mine].filter(([, x]) => x.burst === m.burst).map(([k]) => k) : [id];
+    return this.here.run(m.channelId, async () => {
+      for (const one of ids) await this.unsend(dc, m.channelId, one);
+      return ids.length;
+    });
+  }
+
+  private async unsend(dc: DiscordClient, channelId: string, id: string) {
+    if (this.deleted.has(id)) return;
+    this.unsending.add(id); // the gateway may report it before the request is answered
+    await dc.delete(channelId, id).catch((e: Error & { status?: number }) => {
+      if (e.status !== 404) throw e; // already gone
+    }).finally(() => this.unsending.delete(id));
+    this.gone(channelId, [id], true);
+  }
+
+  /** Gateway MESSAGE_DELETE handler, whoever deleted it. */
+  onDelete(channelId: string, ids: string[]) {
+    this.here.run(channelId, () => this.gone(channelId, ids));
+  }
+
+  private gone(channelId: string, ids: string[], byOwner = false) {
+    const w = this.watched(channelId);
+    ids = ids.filter((id) => !this.deleted.has(id) && (this.mine.has(id) || this.seen.has(id)));
+    if (!ids.length) return;
+    for (const id of ids) {
+      const deletedBy = byOwner || this.unsending.has(id) ? "owner" : "unknown";
+      this.deleted.add(id); // also cancels its edit, if that's still to come
+      if (this.deleted.size > 1000) this.deleted.delete(this.deleted.values().next().value!);
+      const own = this.mine.get(id);
+      const m = this.seen.get(id);
+      if (m && (inCrisis(this.text(m)) || this.wasCrisis.has(id))) this.deletedCrisis.set(channelId, (this.deletedCrisis.get(channelId) ?? new Set()).add(m.author.id));
+      this.seen.delete(id);
+      const q = this.queue.get(channelId);
+      if (q) this.queue.set(channelId, q.filter((x) => x.id !== id));
+      this.runs.event("message_delete", channelId, { messageId: id, deletedBy, ...(own ? { by: own.by, burstId: own.burst } : { authorId: m!.author.id, names: allNames(m!.author, m!.member) }) });
+      this.log("info", `${w ? channelLabel(w) : "a channel"} — ${own ? (deletedBy === "owner" ? "deleted one of your messages" : "one of your messages was deleted") : `a message from ${displayName(m!.author)} was deleted`}`);
+    }
+    this.emit("deleted", ids);
+    this.pushLive();
   }
 
   /** Gateway MESSAGE_UPDATE handler. Also comes for link previews and pins, without new text. Never triggers a reply. */
@@ -626,7 +704,7 @@ export class Engine {
       const all = triggers ?? (target ? [target] : []);
       let { pictures, shown } = await this.look(w, all.flatMap(answering), history, signal);
 
-      const lines = () => history.map((h) => {
+      const lines = () => history.filter((h) => !this.deleted.has(h.id)).map((h) => {
         const who = displayName(h.author) + (h.author.id === me.id ? " (you)" : "");
         const re = h.referenced_message ? ` (replying to ${displayName(h.referenced_message.author)})` : "";
         return `[${who}]${re}: ${this.text(h, shown)}`;
@@ -657,7 +735,8 @@ export class Engine {
       const crisis = new Set<DMessage>();
       /** Asked again once the reply is written: it may have been edited meanwhile. */
       const checkCrisis = (t: DMessage) => {
-        if (crisis.has(t) || !answering(t).some((m) => inCrisis(this.text(this.seen.get(m.id) ?? m)) || this.wasCrisis.has(m.id))) return crisis.has(t);
+        const hidden = () => this.deletedCrisis.get(w.id)?.has(t.author.id); // deleting it doesn't undo it either
+        if (crisis.has(t) || !(hidden() || answering(t).some((m) => inCrisis(this.text(this.seen.get(m.id) ?? m)) || this.wasCrisis.has(m.id)))) return crisis.has(t);
         crisis.add(t);
         this.guardrail("crisis", w, t, `possible crisis message from ${displayName(t.author)}: the AI's reply waits for you in Drafts`);
         return true;
@@ -754,7 +833,7 @@ export class Engine {
         const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
+        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),
@@ -785,6 +864,7 @@ export class Engine {
         try {
           await this.deliver(w, [...parts], replyTo?.id ?? null, origin, maySend);
         } catch (e) {
+          if (this.cutBursts.delete(origin.burst)) continue; // its owner deleted it halfway
           if (stopped()) return this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
           this.log(killed() ? "info" : "error", (e as Error).message); // one failed send shouldn't cost the others their answer
         }
@@ -807,10 +887,11 @@ export class Engine {
   private async burst(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean) {
     const dc = this.getDc();
     if (!dc) throw new Error("Not connected to Discord");
-    const go = () => maySend() && this.getDc() === dc;
     const startedAt = Date.now();
-    const burstId = crypto.randomUUID();
+    const burstId = origin?.burst ?? crypto.randomUUID();
+    const go = () => maySend() && this.getDc() === dc && !this.cutBursts.has(burstId);
     const count = left.length;
+    const tint = (this.tint ^= 1) as 0 | 1;
     let last = startedAt; // when the part before went out
     try {
       for (let n = 1; n <= count; n++) {
@@ -822,24 +903,27 @@ export class Engine {
         if (cfg.typingSim) await this.type(dc, w.id, n > 1 ? this.typingMs(text.length) : Math.min(1200 + text.length * 45, 8000), go);
         const sent = await dc.send(w.id, text, n === 1 && replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined, go);
         left.shift();
-        this.lastAuthor.set(w.id, dc.user!.id);
+        this.spoke(w.id, dc.user!.id);
+        if (sent) this.remember(sent.id, { channelId: w.id, by: "ai", burst: count > 1 ? burstId : null });
         this.lastSend.set(w.id, Date.now());
-        this.log("out", `${channelLabel(w)} — you${count > 1 ? ` (${n}/${count})` : ""}: ${text}`, { hush: origin?.agesHidden });
-        const { to: _to, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
+        this.log("out", `${channelLabel(w)} — you${count > 1 ? ` (${n}/${count})` : ""}: ${text}`, { hush: origin?.agesHidden, msg: sent && { id: sent.id, by: "ai", burst: count > 1 ? burstId : null, tint, deleted: false } });
+        const { burst: _burst, to: _to, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
         this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: n === 1 ? replyTo : null, latencyMs: triggeredAt && Date.now() - triggeredAt, burstId, partIndex: n, partCount: count, delayMs: Date.now() - last, ...rest }, prompt);
         last = Date.now();
         this.pushLive();
+        if (sent && this.cutBursts.has(burstId)) await this.unsend(dc, w.id, sent.id); // it was on its way out when the reply was deleted
         if (!edit || !sent) continue;
         const sentAt = Date.now();
+        const mayEdit = () => go() && !this.deleted.has(sent.id);
         try {
-          await this.hold(this.editDelayMs(), go);
-          await dc.edit(w.id, sent.id, tagged(edit), go);
+          await this.hold(this.editDelayMs(), mayEdit);
+          await dc.edit(w.id, sent.id, tagged(edit), mayEdit);
           const delayMs = Date.now() - sentAt;
           this.log("info", `edited part ${n}/${count} (+${(delayMs / 1000).toFixed(1)} s): ${tagged(edit)}`, { hush: agesHidden });
           const [before, after] = [text, tagged(edit)].map((s) => (agesHidden ? hideAges(s) : s));
           this.runs.event("message_edit", w.id, { messageId: sent.id, burstId, partIndex: n, partCount: count, before, after, delayMs });
         } catch (e) {
-          this.log(go() ? "warn" : "info", go() ? `couldn't edit part ${n}/${count}: ${(e as Error).message}` : `edit cancelled: part ${n}/${count} stays as it was sent`);
+          this.log(mayEdit() ? "warn" : "info", mayEdit() ? `couldn't edit part ${n}/${count}: ${(e as Error).message}` : this.deleted.has(sent.id) ? `edit cancelled: part ${n}/${count} was deleted` : `edit cancelled: part ${n}/${count} stays as it was sent`);
         }
       }
     } finally {
@@ -888,6 +972,7 @@ export class Engine {
     try {
       await this.here.run(w.id, () => this.deliver(w, left, d.replyTo, origin, () => !job.ctrl.signal.aborted && this.stops === stops && !killed()));
     } catch (e) {
+      if (origin && this.cutBursts.delete(origin.burst)) return; // its owner deleted it halfway
       // never lose what the owner wrote; a new id if some of it is out, so an editor still showing all of it can't send that twice
       const back = left.length === parts.length ? { ...d, parts } : { ...d, id: crypto.randomUUID(), parts: left, replyTo: null, replyToText: null };
       if (left.length) this.drafts.set(back.id, back);

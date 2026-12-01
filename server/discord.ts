@@ -53,6 +53,7 @@ export interface DMessage {
   timestamp?: string;
   referenced_message?: DMessage | null;
   type?: number;
+  nonce?: string | number;
 }
 
 export interface DChannel {
@@ -97,6 +98,7 @@ interface GatewayPacket {
  *  "status"  (state: "connecting" | "ready" | "resumed" | "reconnecting" | "closed")
  *  "message" (DMessage)
  *  "edit"    (DMessage, only the fields Discord sent)
+ *  "delete"  (channelId, messageIds)
  *  "fatal"   (Error)   token rejected etc; client stops reconnecting
  */
 export class DiscordClient extends EventEmitter {
@@ -109,6 +111,7 @@ export class DiscordClient extends EventEmitter {
   private hbTimer: ReturnType<typeof setInterval> | null = null;
   private hbAcked = true;
   private stopped = false;
+  private nonces = new Set<string>(); // of what this app sent lately
 
   constructor(token: string) {
     super();
@@ -149,9 +152,12 @@ export class DiscordClient extends EventEmitter {
   typing = (channelId: string) => this.rest<void>("POST", `/channels/${channelId}/typing`);
 
   send(channelId: string, content: string, replyTo?: { messageId: string; guildId: string | null }, maySend?: () => boolean) {
+    const nonce = String((BigInt(Date.now() - 1420070400000) << 22n) | BigInt(Math.floor(Math.random() * 2 ** 22)));
+    this.nonces.add(nonce);
+    if (this.nonces.size > 500) this.nonces.delete(this.nonces.values().next().value!);
     return this.rest<DMessage>("POST", `/channels/${channelId}/messages`, {
       content,
-      nonce: String(BigInt(Date.now() - 1420070400000) << 22n),
+      nonce,
       tts: false,
       // Never let the model ping @everyone/@here/roles/users by accident. Replies still ping the replied-to person.
       allowed_mentions: { parse: [], replied_user: true },
@@ -164,6 +170,10 @@ export class DiscordClient extends EventEmitter {
   edit(channelId: string, messageId: string, content: string, maySend?: () => boolean) {
     return this.rest<DMessage>("PATCH", `/channels/${channelId}/messages/${messageId}`, { content, allowed_mentions: { parse: [], replied_user: true } }, 0, maySend);
   }
+
+  /** Did this app send it? Discord hands the nonce back, possibly before it answers the request. */
+  sentHere = (m: DMessage) => this.nonces.has(String(m.nonce));
+  delete = (channelId: string, messageId: string) => this.rest<void>("DELETE", `/channels/${channelId}/messages/${messageId}`);
 
   // ---------- Gateway ----------
   /** Validates the token over REST, then opens the gateway. Resolves with your user. */
@@ -269,6 +279,10 @@ export class DiscordClient extends EventEmitter {
       this.emit("message", d as DMessage);
     } else if (t === "MESSAGE_UPDATE") {
       this.emit("edit", d as DMessage);
+    } else if (t === "MESSAGE_DELETE") {
+      this.emit("delete", d.channel_id, [d.id]);
+    } else if (t === "MESSAGE_DELETE_BULK") {
+      this.emit("delete", d.channel_id, d.ids);
     }
   }
 

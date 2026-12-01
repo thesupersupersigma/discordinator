@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { complete, listModels, scanLocal } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
-import type { Alert, AppState } from "../shared/types.ts";
+import type { Alert, AppState, LogEntry } from "../shared/types.ts";
 import { applyPatch, cleanChannel, loadConfig, publicConfig, saveConfig, type Config } from "./config.ts";
 import { allNames, DiscordClient, displayName, type DChannel } from "./discord.ts";
 import { exportRun } from "./export.ts";
@@ -48,14 +48,14 @@ let cfg: Config = loadConfig();
 let dc: DiscordClient | null = null;
 let gatewayState = "closed";
 const sse = new Set<ServerResponse>();
-const logRing: unknown[] = [];
+const logRing: LogEntry[] = [];
 const modelCache = new Map<string, { key: string; models: string[] }>(); // a new key or address invalidates its provider's entry
 
 function broadcast(event: string, data: unknown) {
   if (event === "log") {
-    logRing.push(data);
+    logRing.push(data as LogEntry);
     if (logRing.length > 300) logRing.shift();
-  }
+  } else if (event === "deleted") for (const l of logRing) if (l.msg && (data as string[]).includes(l.msg.id)) l.msg.deleted = true;
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of sse) res.write(payload);
 }
@@ -108,6 +108,7 @@ async function connectDiscord() {
   });
   client.on("message", (m) => void engine.onMessage(m));
   client.on("edit", (m) => engine.onEdit(m));
+  client.on("delete", (channelId, ids) => engine.onDelete(channelId, ids));
   client.on("fatal", (e: Error) => {
     engine.running = false;
     engine.log("error", e.message);
@@ -305,6 +306,11 @@ const routes: [string, RegExp, Handler][] = [
     needDc();
     void engine.replyNow(String(channelId)).catch((e) => engine.log("error", (e as Error).message));
     json(res, 200, { ok: true });
+  }],
+
+  ["POST", /^\/api\/messages\/(\d+)\/delete$/, async (req, res, [id]) => {
+    const { burst } = await readBody(req);
+    json(res, 200, { deleted: await engine.deleteMessage(id, burst === true) });
   }],
 
   ["POST", /^\/api\/drafts\/([\w-]+)\/send$/, async (req, res, [id]) => {
