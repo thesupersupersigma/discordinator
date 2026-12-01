@@ -443,12 +443,12 @@ await test("secrets only when ticked: out of memory and out of config.json", { .
   assert.doesNotMatch(readFileSync(CONFIG, "utf8"), /SECRET/);
 });
 
-await test("settings only when ticked; keys stay with their addresses, and the kill switch stays on", { ...SETUP, systemPrompt: "mine", cooldownSec: 77, killAll: true, saveSecrets: true, providerUrls: { custom: "https://my.server/v1" } }, async () => {
+await test("settings only when ticked; keys stay with their addresses, and the kill switch stays on", { ...SETUP, systemPrompt: "mine", cooldownSec: 77, killAll: true, saveSecrets: true, providerUrls: { custom: "http://26.1.2.3:1234/v1" }, plainHttp: { "26.1.2.3:1234": true } }, async () => {
   await wipe();
   assert.deepEqual([cfg.systemPrompt, cfg.cooldownSec, cfg.watched.length], ["mine", 77, 3]);
   await wipe({ secrets: false, settings: true });
   assert.deepEqual([cfg.systemPrompt, cfg.cooldownSec, cfg.watched], [DEFAULTS.systemPrompt, DEFAULTS.cooldownSec, []]);
-  assert.deepEqual([cfg.discordToken, cfg.providerKeys.groq, cfg.providerUrls.custom, cfg.saveSecrets, cfg.killAll], ["tok-SECRET", "sk-SECRET2", "https://my.server/v1", true, true]);
+  assert.deepEqual([cfg.discordToken, cfg.providerKeys.groq, cfg.providerUrls.custom, cfg.plainHttp, cfg.saveSecrets, cfg.killAll], ["tok-SECRET", "sk-SECRET2", "http://26.1.2.3:1234/v1", { "26.1.2.3:1234": true }, true, true]);
 });
 
 await test("a running run is stopped first; replies and refreshes in the works leave nothing behind", { trigger: "mention" }, async (t) => {

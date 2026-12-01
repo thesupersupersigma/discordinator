@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Config, ProviderId, PublicConfig, SecretKey, WatchedChannel } from "../shared/types.ts";
-import { cleanUrl, isModelKey, isProvider, PROVIDERS, urlOf } from "./providers.ts";
+import { cleanUrl, isModelKey, isProvider, optInHost, pickPlainHttp, PROVIDERS, urlOf } from "./providers.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
 
@@ -15,6 +15,7 @@ export const DEFAULTS: Config = {
   discordToken: "",
   providerKeys: {},
   providerUrls: {},
+  plainHttp: {},
   providerLabels: {},
   localTimeoutSec: 240,
   provider: "anthropic",
@@ -130,7 +131,8 @@ export function loadConfig(): Config {
   const pick = (m: Record<string, unknown>, ok: (id: ProviderId, v: string) => boolean) =>
     Object.fromEntries(Object.entries(m ?? {}).filter((e): e is [string, string] => isProvider(e[0]) && typeof e[1] === "string" && ok(e[0], e[1])));
   cfg.providerKeys = pick(cfg.providerKeys, (_id, v) => !!v);
-  cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && cleanUrl(v) === v);
+  cfg.plainHttp = pickPlainHttp(cfg.plainHttp);
+  cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && cleanUrl(v, cfg.plainHttp) === v);
   cfg.providerLabels = pick(cfg.providerLabels, (id) => PROVIDERS[id].group === "custom");
   for (const k of ["provider", "visionProvider", "memProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
   if (!isProvider(cfg.sttProvider) || !PROVIDERS[cfg.sttProvider].stt) cfg.sttProvider = DEFAULTS.sttProvider;
@@ -181,6 +183,7 @@ export function cleanChannel(v: unknown): WatchedChannel {
 /** Apply a partial update from the UI with light validation. Empty secret strings are ignored (= keep current). */
 export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config {
   const next = { ...cfg };
+  if (patch.plainHttp) next.plainHttp = pickPlainHttp({ ...cfg.plainHttp, ...patch.plainHttp }); // merged, and before the addresses that need it
   const num = (v: unknown, min: number, max: number, fallback: number) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -202,10 +205,11 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         next.providerUrls = { ...cfg.providerUrls };
         for (const [id, address] of perProvider(v)) {
           if (PROVIDERS[id].group === "cloud") continue;
-          const url = cleanUrl(address);
+          const url = cleanUrl(address, next.plainHttp);
           if (address === null) delete next.providerUrls[id];
           else if (url) next.providerUrls[id] = url;
-          else throw new Error("The address must start with https:// (http:// only for localhost)");
+          else if (optInHost(address)) throw new Error("This address isn't on a private network. Tick “Allow plain http:// to this address” under the address field if it's yours, or use https://");
+          else throw new Error("The address must look like https://host/path or http://host:port/path, without a login or anything after a ? or #");
         }
         break;
       case "providerLabels":
@@ -335,6 +339,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
     }
   }
+  if (patch.plainHttp) next.providerUrls = Object.fromEntries(Object.entries(next.providerUrls).filter(([, url]) => cleanUrl(url, next.plainHttp))); // the opt-in was taken back
   // a key belongs to the server it was entered for: never send it to another one
   for (const id of Object.keys(next.providerKeys)) {
     const [from, to] = [urlOf(cfg, id), urlOf(next, id)];

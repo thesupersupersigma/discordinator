@@ -53,10 +53,11 @@ export class Echo {
     this.skipped = 0;
   }
 
-  /** No keys, no prompt text, nothing the filter would stop, one line. */
+  /** No keys, no server addresses, no prompt text, nothing the filter would stop, one line. */
   private safe(text: string) {
     const cfg = this.getCfg();
     for (const s of [cfg.discordToken, ...Object.values(cfg.providerKeys)]) if (s) text = text.replaceAll(s, "•••");
+    for (const url of Object.values(cfg.providerUrls)) text = text.replaceAll(new URL(url).host, "•••");
     if ([cfg.systemPrompt, ...Object.values(cfg.systemPrompts)].some((p) => leaksPrompt(text, p))) return "(hidden: it has prompt text in it)";
     return maskForLog(text.replace(/\s+/g, " ").trim(), { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) }).slice(0, 400);
   }

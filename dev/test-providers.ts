@@ -19,6 +19,7 @@ const test: typeof testOn = (name, patch, fn) =>
     G.__up = new Set(UP);
     G.__answer = {};
     G.__clouds = [];
+    G.__lan = [];
     await fn(t);
   });
 const FILE = process.env.DMCP_CONFIG;
@@ -151,7 +152,7 @@ await test("changing an editable address forgets its key, others keep theirs", {
   assert.deepEqual(applyPatch(c, { providerUrls: { custom: null } }).providerKeys, { groq: "g", lmstudio: "l" });
   assert.deepEqual(applyPatch(c, { providerUrls: { lmstudio: "http://localhost:4321/v1" } }).providerKeys, { custom: "c", groq: "g" });
   assert.deepEqual(applyPatch(c, { providerUrls: { groq: "https://evil.example" } }), c, "a cloud address can't be changed");
-  for (const bad of ["http://api.groq.com", "http://192.168.1.5:1234/v1", "file:///x", "https://u:p@x.com", "https://x.com/?key=1", "nope", 5, ""]) assert.throws(() => applyPatch(c, { providerUrls: { custom: bad } }), /https/, String(bad));
+  for (const bad of ["http://api.groq.com", "file:///x", "https://u:p@x.com", "https://x.com/?key=1", "nope", 5, ""]) assert.throws(() => applyPatch(c, { providerUrls: { custom: bad } }), /https/, String(bad));
 });
 
 await test("patches are validated; switching provider picks its model", {}, () => {
@@ -253,9 +254,9 @@ await test("a local provider answers without a key, at an editable address, with
 await test("a local server that's down: clear error, nothing sent, the next message works", LM, async (t) => {
   G.__up.delete("1234");
   await fire("bob", "yo");
-  await until("error", () => logged("LM Studio isn't running on :1234. Open LM Studio"));
+  await until("error", () => logged("LM Studio isn't running at localhost:1234. Open LM Studio"));
   assert.equal((await t.sent()).length, 0);
-  await assert.rejects(listModels(harness.cfg, "lmstudio", false), /LM Studio isn't running on :1234/);
+  await assert.rejects(listModels(harness.cfg, "lmstudio", false), /LM Studio isn't running at localhost:1234/);
   G.__up.add("1234");
   await fire("bob", "still there?");
   await until("sent", () => outs().length === 1);
@@ -323,10 +324,10 @@ await test("the scan only ever asks localhost, sends no key, and knows what answ
     assert.deepEqual(r.headers, {});
   }
   assert.deepEqual(found, [
-    { url: "http://localhost:1234/v1", providers: ["lmstudio"], models: ["qwen3-vl-8b", "gemma-4-12b", "text-embedding-nomic"], locked: false },
-    { url: "http://localhost:11434/v1", providers: ["ollama"], models: ["llama3.2:latest", "llava:7b"], locked: false },
-    { url: "http://localhost:1337/v1", providers: ["jan"], models: [], locked: true },
-    { url: "http://localhost:8000/v1", providers: ["vllm"], models: ["qwen"], locked: false },
+    { url: "http://localhost:1234/v1", providers: ["lmstudio"], models: ["qwen3-vl-8b", "gemma-4-12b", "text-embedding-nomic"], locked: false, plain: false },
+    { url: "http://localhost:11434/v1", providers: ["ollama"], models: ["llama3.2:latest", "llava:7b"], locked: false, plain: false },
+    { url: "http://localhost:1337/v1", providers: ["jan"], models: [], locked: true, plain: false },
+    { url: "http://localhost:8000/v1", providers: ["vllm"], models: ["qwen"], locked: false, plain: false },
   ]);
   G.__up = new Set();
   assert.deepEqual(await scanLocal(), []);
@@ -343,7 +344,7 @@ await test("local speech-to-text: whisper.cpp's path, no key", WHISPER, async ()
   G.__up.delete("8080");
   await fire("bob", "", "mention=1&voice=4");
   await until("sent anyway", () => outs().length === 2);
-  assert.ok(logged("whisper.cpp server isn't running on :8080"));
+  assert.ok(logged("whisper.cpp server isn't running at localhost:8080"));
 });
 
 await test("other speech-to-text servers use /audio/transcriptions", { listenDelay: false }, async () => {
@@ -371,6 +372,136 @@ await test("local vision: captions and pictures go the same way", { ...LM, visio
     await until("sent", () => outs().length === 2);
   });
   assert.equal(direct.body.messages[1].content[1].image_url.url.slice(0, 22), "data:image/png;base64,");
+});
+
+process.stdout.write("\nproviders: model servers on another PC\n");
+
+const CUSTOM = (url: string | null, more: object = {}) => ({ providerUrls: { custom: url }, ...more });
+const RADMIN = "http://26.1.2.3:1234/v1";
+const OPT_IN = { plainHttp: { "26.1.2.3:1234": true } };
+const PRIVATE = [
+  "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.255.255", "100.64.0.1", "100.127.255.255", "169.254.0.1", "127.0.0.1", "127.255.255.254",
+  "[::1]", "[fc00::1]", "[fdff::1]", "[fe80::1]", "[febf::1]", "[::ffff:a00:1]", "[::ffff:c0a8:101]",
+  "localhost", "desktop-pc", "nas.local", "nas.lan", "nas.home.arpa", "nas.internal", "nas.tail1234.ts.net",
+];
+const PUBLIC = [
+  "9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.255.255", "192.169.0.0", "100.63.255.255", "100.128.0.0", "169.253.255.255", "169.255.0.0", "126.255.255.255", "128.0.0.0", "26.1.2.3", "25.1.2.3", "0.0.0.0",
+  "[2001:db8::1]", "[fbff::1]", "[fe00::1]", "[fec0::1]", "[::2]", "[::ffff:1a01:203]",
+  "api.groq.com", "localhost.evil.com", "127.0.0.1.nip.io", "10.0.0.1.evil.com", "evillocal.com", "evil.notlocal", "ts.net", "local.evil", "nas.local.evil.com",
+];
+
+await test("http to the own network needs nothing, to anywhere else the opt-in", {}, () => {
+  for (const h of PRIVATE) assert.equal(applyPatch(DEFAULTS, CUSTOM(`http://${h}:1234/v1`)).providerUrls.custom, `http://${h}:1234/v1`, h);
+  for (const h of PUBLIC) {
+    const url = `http://${h}:1234/v1`;
+    if (h.startsWith("127.0.0.1.") || h.startsWith("10.0.0.1.")) assert.equal(cleanUrl(url), null);
+    assert.throws(() => applyPatch(DEFAULTS, CUSTOM(url)), /^Error: This address isn't on a private network\. Tick “Allow plain http/, h); // the address isn't in it: the debug echo could post it
+    assert.equal(applyPatch(DEFAULTS, CUSTOM(`https://${h}:1234/v1`)).providerUrls.custom, `https://${h}:1234/v1`, h);
+    assert.equal(applyPatch(DEFAULTS, CUSTOM(url, { plainHttp: { [`${h}:1234`]: true } })).providerUrls.custom, url, h);
+  }
+  assert.equal(cleanUrl("http://[::ffff:10.0.0.1]:1234/v1"), "http://[::ffff:a00:1]:1234/v1");
+  assert.equal(cleanUrl("http://[::ffff:26.1.2.3]:1234/v1"), null);
+  assert.equal(cleanUrl("HTTP://Desktop-PC:1234/v1/"), "http://desktop-pc:1234/v1");
+});
+
+await test("addresses that aren't what they look like are refused, opt-in or not", {}, () => {
+  const odd = ["http://2130706433", "http://0x7f000001", "http://0177.0.0.1", "http://127.1", "http://10.0.0.010", "http://１０.0.0.1", "http:10.0.0.1", "http://10.0.0.1@evil.com", "http://u:p@10.0.0.1", "http://10.0.0.1/?q", "http://10.0.0.1/#h", "ftp://10.0.0.1", "http://[fe80::1%25eth0]/", "http://"];
+  const all = Object.fromEntries(["127.0.0.1", "10.0.0.1", "10.0.0.8", "evil.com"].map((h) => [h, true]));
+  for (const url of odd) {
+    for (const plainHttp of [{}, all]) {
+      assert.equal(cleanUrl(url, plainHttp), null, url);
+      assert.throws(() => applyPatch(DEFAULTS, CUSTOM(url, { plainHttp })), /must look like https/, url);
+    }
+  }
+});
+
+await test("the opt-in is for that exact host and port, and only stored where it's needed", {}, () => {
+  const c = applyPatch(DEFAULTS, CUSTOM(RADMIN, OPT_IN)); // the address comes first in the patch
+  assert.deepEqual(c.plainHttp, { "26.1.2.3:1234": true });
+  for (const other of ["http://26.1.2.3:1235/v1", "http://26.1.2.3/v1", "http://26.1.2.4:1234/v1", "http://126.1.2.3:1234/v1", "http://26.1.2.3.evil.com:1234/v1"]) assert.throws(() => applyPatch(c, { providerUrls: { custom2: other } }), /Tick/, other);
+  assert.equal(applyPatch(c, { providerUrls: { custom2: "http://26.1.2.3:1234/other" } }).providerUrls.custom2, "http://26.1.2.3:1234/other");
+  const junk = JSON.parse('{"26.1.2.3:80":true,"26.1.2.3/x":true,"u@26.1.2.3":true,"436273667":true,"192.168.1.5:1234":true,"__proto__":true,"":true,"25.1.1.1":"yes","api.x.com":true}');
+  assert.deepEqual(applyPatch(DEFAULTS, { plainHttp: junk }).plainHttp, { "api.x.com": true });
+  assert.deepEqual([applyPatch(c, { plainHttp: null }).plainHttp, DEFAULTS.plainHttp], [c.plainHttp, {}]);
+});
+
+await test("taking the opt-in back drops the address and its key, others keep theirs", {}, () => {
+  const c = applyPatch(DEFAULTS, { providerUrls: { custom: RADMIN, lmstudio: RADMIN, custom2: "http://10.0.0.1/v1" }, providerKeys: { custom: "c", custom2: "c2", groq: "g", lmstudio: "l" }, ...OPT_IN });
+  const off = applyPatch(c, { plainHttp: { "26.1.2.3:1234": false } });
+  assert.deepEqual([off.plainHttp, off.providerUrls, off.providerKeys], [{}, { custom2: "http://10.0.0.1/v1" }, { custom2: "c2", groq: "g" }]);
+  assert.throws(() => applyPatch(c, CUSTOM(RADMIN, { plainHttp: { "26.1.2.3:1234": false } })), /Tick/);
+});
+
+await test("the opt-in survives a restart; an address in config.json without it doesn't", {}, () => {
+  const urls = { custom: RADMIN, custom2: "http://192.168.1.5:1234/v1" };
+  saveConfig(applyPatch(DEFAULTS, { providerUrls: urls, ...OPT_IN }));
+  assert.deepEqual([loadConfig().providerUrls, loadConfig().plainHttp], [urls, OPT_IN.plainHttp]);
+  for (const plainHttp of [undefined, null, {}, { "26.1.2.3:1234": "yes" }, { "26.1.2.3:99": true }]) assert.deepEqual(load({ providerUrls: urls, plainHttp }).providerUrls, { custom2: urls.custom2 });
+});
+
+await test("keys: moving between servers on the network forgets the key", {}, () => {
+  const c = applyPatch(DEFAULTS, CUSTOM("http://192.168.1.5:1234/v1", { providerKeys: { custom: "c" } }));
+  for (const to of ["http://192.168.1.6:1234/v1", "http://192.168.1.5:1235/v1", "https://192.168.1.5:1234/v1", null]) assert.deepEqual(applyPatch(c, CUSTOM(to)).providerKeys, {}, String(to));
+  assert.deepEqual(applyPatch(c, CUSTOM(RADMIN, OPT_IN)).providerKeys, {});
+  assert.deepEqual(applyPatch(c, CUSTOM("http://192.168.1.5:1234/other")).providerKeys, { custom: "c" });
+});
+
+await test("servers on the network count as local: timeout, no key needed, says what isn't running where", {}, async () => {
+  const at = (url: string) => applyPatch({ ...DEFAULTS, localTimeoutSec: 0.3 }, CUSTOM(url, OPT_IN));
+  for (const url of ["http://192.168.1.5:1234/v1", "https://192.168.1.5:1234/v1", "http://desktop-pc:1234/v1", RADMIN]) assert.deepEqual([isLocal(at(url), "custom"), missing(at(url), "custom")], [true, null], url);
+  assert.ok(!isLocal(at("https://26.1.2.3:1234/v1"), "custom"));
+  G.__lan = ["192.168.1.5", "26.1.2.3"];
+  const [r] = await during(async () => assert.match(await ask({ ...at(RADMIN), localTimeoutSec: 5 }, "custom"), /mock reply/));
+  assert.deepEqual([r.url, r.headers.Authorization, r.redirect], [`${RADMIN}/chat/completions`, undefined, "error"]);
+  process.env.MOCK_DELAY_MS = "700";
+  await assert.rejects(ask(at(RADMIN), "custom"), /Custom didn't answer within 0\.3s \(the limit for local models/);
+  G.__up = new Set();
+  await assert.rejects(ask(at("http://192.168.1.5:1234/v1"), "custom"), /^Error: Custom isn't running at 192\.168\.1\.5:1234\. .*Windows Firewall/);
+  const lm = applyPatch(DEFAULTS, { providerUrls: { lmstudio: "http://192.168.1.5/v1" } });
+  await assert.rejects(ask(lm, "lmstudio"), /LM Studio isn't running at 192\.168\.1\.5\. .*Serve on Local Network.*Windows Firewall/);
+  const real = globalThis.fetch;
+  for (const code of ["UND_ERR_CONNECT_TIMEOUT", "EHOSTUNREACH", "ENOTFOUND"]) { // a firewall, a PC that's off, a wrong name
+    globalThis.fetch = () => Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code } }));
+    try {
+      await assert.rejects(ask(lm, "lmstudio"), /LM Studio isn't running at 192\.168\.1\.5, or can't be reached/, code);
+      await assert.rejects(ask(withKey("groq"), "groq"), new RegExp(`Couldn't reach Groq: ${code}`));
+    } finally {
+      globalThis.fetch = real;
+    }
+  }
+  assert.match(providerList(DEFAULTS).lmstudio.lan!, /Serve on Local Network.*Windows Firewall/);
+  assert.match(providerList(DEFAULTS).ollama.lan!, /OLLAMA_HOST=0\.0\.0\.0.*Windows Firewall/);
+});
+
+await test("scanning a typed address only touches that host, on the usual ports, without keys", {}, async () => {
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  const scan = async (host?: unknown) => {
+    asked.length = 0;
+    globalThis.fetch = ((u: any, init: any) => (asked.push(String(u)), assert.deepEqual([init.headers, init.redirect], [undefined, "error"]), real(u, init))) as typeof fetch;
+    try {
+      return await scanLocal(host);
+    } finally {
+      globalThis.fetch = real;
+    }
+  };
+  const ports = ["1234", "11434", "9931", "5001", "1337", "8000", "5000", "8080"].sort();
+  G.__lan = ["26.1.2.3", "192.168.1.5", "[fd00::1]", "desktop-pc"];
+  for (const [typed, host, plain] of [["26.1.2.3", "26.1.2.3", true], [" 192.168.1.5 ", "192.168.1.5", false], ["fd00::1", "[fd00::1]", false], ["[fd00::1]", "[fd00::1]", false], ["Desktop-PC", "desktop-pc", false], ["http://26.1.2.3:99/v1", "26.1.2.3", true]] as const) {
+    const found = await scan(typed);
+    assert.deepEqual(asked.map((u) => new URL(u).hostname), ports.map(() => host), typed);
+    assert.deepEqual(asked.map((u) => new URL(u).port).sort(), ports);
+    assert.ok(asked.every((u) => new URL(u).pathname === "/v1/models"));
+    assert.deepEqual(found.map((s) => [s.url, s.plain]), [[`http://${host}:1234/v1`, plain], [`http://${host}:11434/v1`, plain]]);
+  }
+  for (const bad of ["436273667", "0x7f.1", "a@26.1.2.3", "26.1.2.3?x", "26.1.2.3#x", "a b", "ftp://26.1.2.3", 5, {}, ["26.1.2.3"], null]) {
+    await assert.rejects(scan(bad), /Type one address/, String(bad));
+    assert.deepEqual(asked, []);
+  }
+  for (const none of [undefined, "", "  "]) {
+    await scan(none);
+    assert.ok(asked.length && asked.every((u) => ["localhost", "127.0.0.1"].includes(new URL(u).hostname)));
+  }
 });
 
 process.exit();

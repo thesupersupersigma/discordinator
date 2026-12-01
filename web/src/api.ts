@@ -43,7 +43,7 @@ export const api = {
   deleteScope: (s: MemoryScope) => call<Deleted>(`/api/memory/${s.kind}/${s.id}/delete`, {}),
   deleteRun: (id: string) => call<Deleted>(`/api/runs/${id}/delete`, {}),
   deleteMediaCache: () => call<Deleted>("/api/media-cache/delete", {}),
-  scanLocal: () => call<LocalServer[]>("/api/scan-local", {}),
+  scanLocal: (host: string) => call<LocalServer[]>("/api/scan-local", { host }),
   testAi: () => call<{ text: string }>("/api/test-ai", {}),
 };
 

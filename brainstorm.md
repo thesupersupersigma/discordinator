@@ -537,6 +537,21 @@ that are technically public (Radmin 26/8, Hamachi 25/8) need a per-address
 "allow plain http" opt-in with a warning; LAN servers get local timeouts;
 optional "scan this address".
 
+**Built, 2026-12-01.** What was decided on the way:
+- Ranges are checked with Node's `BlockList`, which also sees through IPv4-mapped IPv6. An IPv4 address must be written
+  the normal way: `http://2130706433`, `127.1` or octal are refused, with the opt-in too (and over https).
+- The opt-in is `plainHttp` in the config: exact host:port, only stored where it's needed, checked again when
+  config.json is loaded. Taking it back drops every address that needs it, and their keys. "Reset settings" keeps it,
+  like the addresses.
+- The switch shows up for an http:// address that isn't saved yet, and stays while it's on. "Use it" on a scan result
+  that needs it asks first.
+- A custom server counts as local if its address is private (https too) or plain http.
+- A server on another PC that's behind a firewall, off or misspelled times out instead of refusing, so those errors
+  now also say "isn't running at <address>, or can't be reached", with what to check on that PC.
+- Addresses are in error lines now, so the debug echo masks them (added), and the opt-in error doesn't name one.
+- Hints checked against lmstudio.ai/docs/developer/core/server/settings and docs.ollama.com/faq.
+- A name like `nas.local` is trusted by its name: if DNS says it's elsewhere, plain http goes there.
+
 ---
 
 ## 2. Under Consideration
@@ -677,6 +692,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (night)**: Task 07 built (1.22, "model servers on another PC"): plain http to private networks, opt-in for
+  other addresses, "scan this address". Tested against the mock and in headless Chrome only: no real second PC or VPN.
 
 - **2026-12-01 (evening)**: Task 07 written (1.22: LAN/VPN model servers).
 

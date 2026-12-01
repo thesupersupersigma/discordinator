@@ -3,7 +3,8 @@
 
 import type { Config, LocalServer, ProviderId } from "../shared/types.ts";
 import { LOOKS_VISION } from "../shared/models.ts";
-import { isLocal, labelOf, missing, PROVIDERS, timeoutMs, urlOf } from "./providers.ts";
+import { isIPv6 } from "node:net";
+import { cleanUrl, isLocal, labelOf, missing, optInHost, PROVIDERS, startHint, timeoutMs, urlOf } from "./providers.ts";
 
 /** Does the selected model get the pictures themselves? */
 export const seesPictures = (c: Config) => c.visionCapable[`${c.provider}:${c.model}`] ?? LOOKS_VISION.test(c.model);
@@ -43,6 +44,8 @@ function errorText(text: string, fallback: string): string {
   }
 }
 
+const UNREACHABLE = ["ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND"]; // not started, behind a firewall, switched off, or a wrong name
+
 /** One request to a provider, and the only place a key is put in one. Redirects are refused, so it can't end up anywhere else. */
 export async function ask(cfg: Config, id: ProviderId, path: string, init: { method?: string; headers?: Record<string, string>; body?: string | FormData }, ms: number, signal?: AbortSignal): Promise<any> {
   const why = missing(cfg, id);
@@ -64,7 +67,7 @@ export async function ask(cfg: Config, id: ProviderId, path: string, init: { met
     if (signal?.aborted) throw e;
     const { code } = ((e as Error).cause ?? {}) as { code?: string };
     if (timeout.aborted) throw new Error(`${label} didn't answer within ${ms / 1000}s${local ? " (the limit for local models is in the Brain card)" : ""}`);
-    if (local && code === "ECONNREFUSED") throw new Error(`${label} isn't running on :${new URL(url).port || "80"}.${p.hint ? ` ${p.hint}` : ""}`);
+    if (local && UNREACHABLE.includes(code ?? "")) throw new Error(`${label} isn't running at ${new URL(url).host}${code === "ECONNREFUSED" ? "" : ", or can't be reached"}. ${startHint(cfg, id)}`.trim());
     throw new Error(`Couldn't reach ${label}: ${hide(code ?? (e as Error).message)}`); // fetch quotes a header it can't send, and that's the key
   }
   if (!res.ok) {
@@ -96,20 +99,30 @@ export async function listModels(cfg: Config, id: ProviderId, stt: boolean): Pro
   });
 }
 
-/** Looks for AI servers on the presets' ports, on this PC only. Sends no key. */
-export async function scanLocal(): Promise<LocalServer[]> {
+/** The one host the owner typed. A whole address is fine too. */
+function scanHost(v: unknown): string {
+  const t = typeof v === "string" ? v.trim() : "";
+  const url = isIPv6(t) ? `http://[${t}]` : t.includes("://") ? t : `http://${t}`;
+  if (!cleanUrl(url) && !optInHost(url)) throw new Error("Type one address, like 192.168.1.20 or desktop-pc");
+  return new URL(url).hostname;
+}
+
+/** Looks for AI servers on the presets' ports: on this PC, or only on the host the owner typed. Sends no key. */
+export async function scanLocal(typed: unknown = ""): Promise<LocalServer[]> {
+  const here = typeof typed === "string" && !typed.trim();
+  const hosts = here ? ["localhost", "127.0.0.1"] : [scanHost(typed)];
   const presets = Object.entries(PROVIDERS).filter(([, p]) => p.group === "local" && !p.sttOnly);
   const portOf = (url: string) => new URL(url).port;
   const look = async (host: string, port: string): Promise<LocalServer> => {
-    const res = await fetch(`http://${host}:${port}/v1/models`, { redirect: "error", signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`http://${host}:${port}/v1/models`, { redirect: "error", signal: AbortSignal.timeout(here ? 1500 : 5000) });
     const locked = res.status === 401 || res.status === 403;
     const body: unknown = locked ? [] : await res.json();
     if (!locked && !(res.ok && Array.isArray(listIn(body)))) throw new Error("something else lives there");
-    return { url: `http://${host}:${port}/v1`, providers: presets.filter(([, p]) => portOf(p.url) === port).map(([id]) => id), models: idsIn(body), locked };
+    return { url: `http://${host}:${port}/v1`, providers: presets.filter(([, p]) => portOf(p.url) === port).map(([id]) => id), models: idsIn(body), locked, plain: !!optInHost(`http://${host}:${port}`) };
   };
   const ports = [...new Set(presets.map(([, p]) => portOf(p.url)))];
   const found = await Promise.all(ports.map(async (port) => {
-    const tries = await Promise.allSettled(["localhost", "127.0.0.1"].map((host) => look(host, port)));
+    const tries = await Promise.allSettled(hosts.map((host) => look(host, port)));
     return tries.find((t) => t.status === "fulfilled")?.value;
   }));
   return found.filter((s) => s !== undefined);

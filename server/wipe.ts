@@ -16,8 +16,8 @@ export async function deleteAll(engine: Engine, getCfg: () => Config, also: { se
   engine.forgetAll();
   let cfg = getCfg();
   if (also.settings) {
-    const { discordToken, providerKeys, providerUrls, providerLabels, saveSecrets, killAll } = cfg; // a key stays with its address
-    cfg = { ...DEFAULTS, discordToken, providerKeys, providerUrls, providerLabels, saveSecrets, killAll };
+    const { discordToken, providerKeys, providerUrls, plainHttp, providerLabels, saveSecrets, killAll } = cfg; // a key stays with its address
+    cfg = { ...DEFAULTS, discordToken, providerKeys, providerUrls, plainHttp, providerLabels, saveSecrets, killAll };
   }
   if (also.secrets) cfg = forgetSecrets(cfg);
   return { wiped, cfg: { ...cfg, killedUsers: [], dontRemember: [], stoppedChannels: {} } };

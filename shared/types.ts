@@ -84,6 +84,7 @@ export interface Config {
   discordToken: string;
   providerKeys: Record<ProviderId, string>;
   providerUrls: Record<ProviderId, string>; // local and custom providers that aren't at their preset address
+  plainHttp: Record<string, boolean>; // "host:port" outside the own network that the owner lets get plain http
   providerLabels: Record<ProviderId, string>; // names the owner gave the custom ones
   localTimeoutSec: number; // how long a local model may take to answer
   provider: ProviderId;
@@ -166,6 +167,7 @@ export interface ProviderInfo {
   url: string;
   docs: string; // where to get a key, or how to set it up
   hint?: string; // how to start it, shown when it isn't running
+  lan?: string; // how to make it reachable from another PC
   model?: string; // picked when switching to it
   models?: string; // default /models
   modelsFallback?: string; // if that one is a 404
@@ -176,12 +178,13 @@ export interface ProviderInfo {
   limit?: string; // what it calls max_tokens
 }
 
-/** A server found on this PC. */
+/** A server the scan found. */
 export interface LocalServer {
   url: string;
   providers: ProviderId[]; // whose preset port it is
   models: string[];
   locked: boolean; // wants a key
+  plain: boolean; // its address needs the plain http opt-in
 }
 
 /** What's remembered about a person. */

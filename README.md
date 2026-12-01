@@ -122,7 +122,7 @@ The main model, the vision model and speech-to-text each have their own provider
 |---|---|
 | **Cloud** | Anthropic · OpenAI · Silk Compute · OpenRouter · Groq · Together AI · Fireworks · DeepSeek · Mistral · xAI · Google Gemini · Cerebras · DeepInfra · Perplexity |
 | **Local** | LM Studio · Ollama · llama.cpp server · KoboldCpp · Jan · vLLM · text-generation-webui · LocalAI; for speech-to-text also whisper.cpp server and Speaches |
-| **Custom** | two slots for any OpenAI-compatible server: a name, an address (https://, or http:// on this PC) and a key if it needs one |
+| **Custom** | two slots for any OpenAI-compatible server: a name, an address (https://, or http:// on this PC and private networks) and a key if it needs one |
 
 **Model** is a searchable dropdown. It loads the provider's list by itself (**refresh** re-fetches it); the last item lets you type a custom model ID. If a reasoning model answers nothing, raise **Max reply tokens**: its thinking counts too.
 
@@ -132,7 +132,9 @@ Free, private, no API key.
 2. Get a model: download and load one in LM Studio, then start the server in its **Developer** tab, or run `ollama pull llama3.2`.
 3. In **Brain**, hit **Scan for local servers** and then **use it**, or pick it in the Provider dropdown. Then pick the model.
 
-- The scan only looks at the usual ports of this PC. On another port, change the address; changing it forgets that provider's key.
+- **On another PC** (home network or VPN): put its address in the address field (`http://192.168.1.20:1234/v1`), or type the PC under **Scan this address**. On that PC, turn on **Serve on Local Network** in LM Studio's server settings, or set `OLLAMA_HOST=0.0.0.0` and restart Ollama, and allow the port through Windows Firewall. Anyone on that network can then use the server.
+- Plain http:// works for private addresses (10.x, 172.16-31.x, 192.168.x, 100.64-127.x like Tailscale, 169.254.x, private IPv6) and names like `desktop-pc`, `.local`, `.lan`, `.home.arpa`, `.internal`, `.ts.net`. Radmin VPN and Hamachi use public ranges: tick **Allow plain http:// to this address**. It counts for that exact address and port; the key and the chat aren't encrypted on the way. Unticking it forgets the address and its key.
+- Without an address, the scan only looks at the usual ports of this PC. On another port, change the address; changing it forgets that provider's key.
 - **Wait for local models** is how long one may take (up to 290 s). "is typing…" stays up meanwhile.
 - If it isn't running, the log says so and that reply is skipped.
 - Pictures: pick a vision model (LLaVA, Qwen-VL, Gemma…) and tick "can see pictures", or use it under **Vision**.

@@ -23,7 +23,7 @@
 // MOCK_NOTES='{"server":{"about":"frogs"},"people":{"P1":{"into":"frogs"}}}' → what the summarizer answers.
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 // Running on "this PC": LM Studio (:1234), Ollama (:11434) and whisper.cpp (:8080); every other local port refuses. Tests
-// change that with globalThis.__up. MOCK_OLLAMA_OLD=1 → Ollama only has /api/tags. No real local server is ever contacted.
+// change that with globalThis.__up, and __lan (hosts that are another PC). MOCK_OLLAMA_OLD=1 → Ollama only has /api/tags. No real local server is ever contacted.
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ const downloads: string[] = [];
 const requests: { url: string; method: string; headers: Record<string, string>; redirect?: string; body: any }[] = []; // to AI providers
 const clouds = Object.values(PROVIDERS).filter((p) => p.group === "cloud").map((p) => p.url);
 G.__up = new Set(["1234", "11434", "8080"]); // ports of local servers that are running
-const isLocal = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname) && new URL(url).port !== "7999";
+const isLocal = (url: string) => ["localhost", "127.0.0.1", "[::1]", ...(G.__lan ?? [])].includes(new URL(url).hostname) && new URL(url).port !== "7999";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const OGG = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(200)]);
 const CDN = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net|images-ext-1\.discordapp\.net)\//;

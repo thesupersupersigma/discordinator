@@ -386,7 +386,7 @@ const routes: [string, RegExp, Handler][] = [
     json(res, 200, hit.models);
   }],
 
-  ["POST", /^\/api\/scan-local$/, async (_q, res) => json(res, 200, await scanLocal())],
+  ["POST", /^\/api\/scan-local$/, async (req, res) => json(res, 200, await scanLocal((await readBody(req)).host))],
 
   ["POST", /^\/api\/test-ai$/, async (_q, res) => {
     const out = await complete(cfg, {

@@ -34,6 +34,12 @@ await test("to the picked channel: batched into one message, clearly debug, no p
   assert.deepEqual([m.channel_id, m.content, m.allowed_mentions.parse, more.length], [LOUNGE, "-# [debug] info cooldown — skipping (3s left)\n-# [debug] warn ■ the AI won't answer Clara anymore", [], 0]);
 });
 
+await test("the address of a model server on another PC isn't posted", { ...toLounge, providerUrls: { custom: "http://192.168.1.5:1234/v1" } }, async (t) => {
+  engine.log("error", "Custom isn't running at 192.168.1.5:1234. Hm");
+  await sleep(150);
+  assert.deepEqual(await lines(t), ["-# [debug] error Custom isn't running at •••. Hm"]);
+});
+
 await test("rate limit and 2000 characters: the rest follows in later messages, at most one per gap", toLounge, async (t) => {
   assert.equal(new (engine.echo.constructor as any)().gapMs, 5000, "5 s outside of tests");
   engine.echo.gapMs = 200;
