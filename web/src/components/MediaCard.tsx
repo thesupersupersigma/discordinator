@@ -1,7 +1,7 @@
 import { Images } from "lucide-react";
 import { LOOKS_STT, LOOKS_VISION } from "../../../shared/models.ts";
 import type { AppState } from "../../../shared/types.ts";
-import { ModelPicker } from "./ModelPicker.tsx";
+import { ModelPicker, ReasoningPicker } from "./ModelPicker.tsx";
 import { ProviderPicker, ProviderSetup } from "./Providers.tsx";
 import { Card, Field, Slider, Switch } from "./ui.tsx";
 
@@ -35,6 +35,7 @@ export function MediaCard({ state, set, keyRev }: { state: AppState; set: (patch
           <ProviderPicker state={state} label="Vision" value={c.visionProvider} onPick={(v) => set({ visionProvider: v })} hint="Writes captions for models that can't see, and for videos." />
           {c.visionProvider !== c.provider && c.visionProvider !== c.sttProvider && <ProviderSetup state={state} id={c.visionProvider} set={set} />}
           <ModelPicker key={`vision ${c.visionProvider} ${vision.url} ${keyRev}`} of={c.visionProvider} label="Captions by" value={c.visionModel} ready={vision.ready} onPick={(m) => set({ visionModel: m })} suggest={LOOKS_VISION} noneText="Nothing in this list looks like a vision model." />
+          <ReasoningPicker state={state} of={c.visionProvider} model={c.visionModel} set={set} />
 
           <Slider label="New items per reply" value={c.mediaCap} min={0} max={10} onCommit={(v) => set({ mediaCap: v })} />
           <Slider label="Biggest download" value={c.mediaMaxMB} min={1} max={100} unit=" MB" onCommit={(v) => set({ mediaMaxMB: v })} />
@@ -49,7 +50,7 @@ export function MediaCard({ state, set, keyRev }: { state: AppState; set: (patch
         {days.length === 0 && <div className="hint">nothing yet</div>}
         {days.map(([day, u]) => (
           <div className="hint" key={day}>
-            {day}: {u.visionCalls} vision call{u.visionCalls === 1 ? "" : "s"}, {u.sttSec}s transcribed
+            {day}: {u.visionCalls} vision call{u.visionCalls === 1 ? "" : "s"}, {u.sttSec}s transcribed, {u.reasoningTokens ?? 0} reasoning tokens
           </div>
         ))}
       </Field>

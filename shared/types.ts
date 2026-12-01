@@ -1,6 +1,7 @@
 // Types shared by the server and the React panel. No runtime code, no Node imports.
 
 export type ProviderId = string; // a key of PROVIDERS in server/providers.ts
+export type ReasoningLevel = "off" | "minimal" | "low" | "medium" | "high" | "max";
 export type TriggerMode = "mention" | "all" | "manual";
 export type SendMode = "auto" | "draft";
 export type StopReason = "kill" | "pause" | "takeover"; // the owner's switch | people pressed it | the owner took over
@@ -148,6 +149,9 @@ export interface Config {
   wipeNotes: boolean; // delete all notes on people when a run ends
   memProvider: ProviderId; // writes the profiles and notes
   memModel: string;
+  reasoning: Record<string, ReasoningLevel>; // "<provider>:<model>" → how much it thinks; unset = its own default
+  noReasoning: Record<string, boolean>; // models that rejected the setting; picking a level tries again
+  thinkingBudget: number; // tokens on top of a reply's, for models set to think
   visionCapable: Record<string, boolean>; // "<provider>:<model>" → send it the pictures themselves; unset = guessed from the id
 }
 
@@ -155,6 +159,7 @@ export interface Config {
 export interface MediaUsage {
   visionCalls: number;
   sttSec: number;
+  reasoningTokens?: number; // missing in files from before it was counted
 }
 
 export type SecretKey = "discordToken" | "providerKeys";
@@ -177,6 +182,8 @@ export interface ProviderInfo {
   sttModel?: string; // picked when switching to it
   sttModels?: string; // if speech-to-text models have a list of their own
   limit?: string; // what it calls max_tokens
+  reasoning?: [RegExp, Partial<Record<ReasoningLevel, object | ((budget: number) => object)>>][]; // model → level → what's sent for it. Server only
+  listsReasoning?: boolean; // its model list says which levels each model takes
 }
 
 /** A server the scan found. */

@@ -71,7 +71,7 @@ const cell = (v: unknown) => {
   if (/^[\s]*[=+\-@\t\r]/.test(s) && typeof v !== "number") s = `'${s}`;
   return `"${s.replaceAll('"', '""')}"`;
 };
-const COLUMNS = ["t", "type", "channel", "user", "userHash", "message", "isDirect", "level", "rule", "scope", "reason", "kind", "guardrail", "model", "provider", "promptHash", "latencyMs", "genMs", "batch", "burstId", "partIndex", "partCount", "delayMs", "replyToMessage", "content", "before", "after"];
+const COLUMNS = ["t", "type", "channel", "user", "userHash", "message", "isDirect", "level", "rule", "scope", "reason", "kind", "guardrail", "model", "provider", "promptHash", "latencyMs", "genMs", "reasoning", "reasoningTokens", "batch", "burstId", "partIndex", "partCount", "delayMs", "replyToMessage", "content", "before", "after"];
 
 export function exportRun(id: string, withText: boolean) {
   const run = readRun(id);

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { Config, ProviderId, PublicConfig, SecretKey, WatchedChannel } from "../shared/types.ts";
+import type { Config, ProviderId, PublicConfig, ReasoningLevel, SecretKey, WatchedChannel } from "../shared/types.ts";
 import { cleanUrl, isModelKey, isProvider, optInHost, pickPlainHttp, PROVIDERS, urlOf } from "./providers.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
@@ -10,6 +10,8 @@ export const DEFAULT_SYSTEM_PROMPT = `You are {username}, chatting on Discord in
 Write the next message exactly like {username} would: casual, short, match the tone and slang of the chat. Lowercase is fine. One message only, usually one line.
 Output ONLY the message text: no name prefix, no quotes, no explanations.
 If there's nothing worth saying, output exactly SKIP.`;
+
+const LEVELS: ReasoningLevel[] = ["off", "minimal", "low", "medium", "high", "max"];
 
 export const DEFAULTS: Config = {
   discordToken: "",
@@ -72,6 +74,9 @@ export const DEFAULTS: Config = {
   visionProvider: "anthropic",
   visionModel: "claude-haiku-5-5",
   visionCapable: {},
+  reasoning: {},
+  noReasoning: {},
+  thinkingBudget: 4000,
   profiles: false,
   profilesOff: [],
   notes: false,
@@ -304,6 +309,19 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "visionCapable": // merged, like systemPrompts
         next.visionCapable = { ...cfg.visionCapable };
         for (const [model, on] of Object.entries(v ?? {})) if (isModelKey(model)) next.visionCapable[model] = !!on;
+        break;
+      case "reasoning": // merged too; null = back to the model's default
+        next.reasoning = { ...cfg.reasoning };
+        next.noReasoning = { ...cfg.noReasoning };
+        for (const [model, level] of Object.entries(v ?? {})) {
+          if (!isModelKey(model)) continue;
+          delete next.noReasoning[model];
+          if (LEVELS.includes(level)) next.reasoning[model] = level;
+          else if (level === null) delete next.reasoning[model];
+        }
+        break;
+      case "thinkingBudget":
+        next.thinkingBudget = Math.round(num(v, 1024, 32_000, cfg.thinkingBudget)); // Anthropic's minimum
         break;
       case "mediaCap":
         next.mediaCap = Math.round(num(v, 0, 10, cfg.mediaCap));

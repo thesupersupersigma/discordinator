@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { PERSON_SECTIONS, SERVER_SECTIONS } from "../../../shared/memory.ts";
 import type { AppState, MemoryScope, Note } from "../../../shared/types.ts";
 import { api, size } from "../api.ts";
-import { ModelPicker } from "./ModelPicker.tsx";
+import { ModelPicker, ReasoningPicker } from "./ModelPicker.tsx";
 import { ProviderPicker, ProviderSetup } from "./Providers.tsx";
 import { Button, Card, Field, Slider, Switch, useAction, useToast } from "./ui.tsx";
 
@@ -39,6 +39,7 @@ export function MemoryCard({ state, onState, set, keyRev }: { state: AppState; o
           <ProviderPicker state={state} label="Written by" value={c.memProvider} onPick={(v) => set({ memProvider: v })} />
           {c.memProvider !== c.provider && <ProviderSetup state={state} id={c.memProvider} set={set} />}
           <ModelPicker key={`mem ${c.memProvider} ${provider.url} ${keyRev}`} of={c.memProvider} value={c.memModel} ready={provider.ready} onPick={(m) => set({ memModel: m })} />
+          <ReasoningPicker state={state} of={c.memProvider} model={c.memModel} set={set} />
           <Slider label="Update every" value={c.refreshHours} min={1} max={24} unit=" h" onCommit={(v) => set({ refreshHours: v })} />
           <Switch checked={c.wipeNotes} onChange={(v) => set({ wipeNotes: v })} label="Delete notes on people when a run ends" />
         </>

@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { ProviderId } from "../../../shared/types.ts";
+import type { AppState, ProviderId, ReasoningLevel } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { Picker } from "./Picker.tsx";
 
@@ -56,6 +56,41 @@ export function ModelPicker({ of, stt = false, value, ready, onPick, label = "Mo
         <button type="button" className="link" onClick={() => load(true)} disabled={!ready || loading} title="Fetch the provider's model list again">
           <RefreshCw size={13} className={loading ? "spin" : ""} /> refresh
         </button>
+      }
+    />
+  );
+}
+
+const LEVEL_NAMES: Record<ReasoningLevel, string> = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", max: "Max" };
+
+/** How much this model thinks before it answers: only what its provider documents for it. */
+export function ReasoningPicker({ state, of, model, set }: { state: AppState; of: ProviderId; model: string; set: (patch: Record<string, unknown>) => Promise<void> }) {
+  const { reasoning, noReasoning, thinkingBudget } = state.config;
+  const { ready } = state.providers[of];
+  const key = `${of}:${model}`;
+  const [levels, setLevels] = useState<ReasoningLevel[]>([]);
+  useEffect(() => {
+    let live = true;
+    setLevels([]);
+    if (model) api.reasoning(of, model).then((l) => live && setLevels(l), () => {});
+    return () => void (live = false);
+  }, [key, ready]);
+
+  if (!model) return null;
+  const level = levels.includes(reasoning[key]) && !noReasoning[key] ? reasoning[key] : "";
+  return (
+    <Picker
+      label="Reasoning"
+      what="levels"
+      value={level}
+      options={[{ id: "", name: "Default" }, ...levels.map((l) => ({ id: l, name: LEVEL_NAMES[l] }))]}
+      onPick={(l) => set({ reasoning: { [key]: l || null } })}
+      hint={
+        noReasoning[key] ? "This model doesn't take a reasoning setting. Picking a level tries again."
+        : !levels.length ? "No documented setting for this model: it decides by itself."
+        : level === "off" ? "No thinking, or as little as the model allows."
+        : level ? `Gets ${thinkingBudget} tokens for thinking on top of the reply's.`
+        : "The model decides by itself. Its thinking counts as reply tokens."
       }
     />
   );

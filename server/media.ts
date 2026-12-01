@@ -211,7 +211,8 @@ export class Media {
 
   count(what: keyof MediaUsage, n: number) {
     const day = new Date().toLocaleDateString("sv");
-    (this.usage[day] ??= { visionCalls: 0, sttSec: 0 })[what] += n;
+    const used = (this.usage[day] ??= { visionCalls: 0, sttSec: 0 });
+    used[what] = (used[what] ?? 0) + n;
     this.usage = Object.fromEntries(Object.entries(this.usage).sort().slice(-7));
     this.write("usage.json", this.usage);
   }

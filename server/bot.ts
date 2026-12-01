@@ -1,7 +1,7 @@
 // The auto-reply engine: decides when to reply, builds the prompt, and sends (or drafts) the message.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { complete, type Answer, type CompleteOpts, type Picture } from "./ai.ts";
-import { isLocal, labelOf } from "./providers.ts";
+import { isLocal, labelOf, levelFor } from "./providers.ts";
 import type { Alert, Config, Draft, Live, LogLevel, LogMessage, Part, Person, StopReason, WatchedChannel } from "../shared/types.ts";
 import { allNames, displayName, type DiscordClient, type DMessage } from "./discord.ts";
 import { checkBurst, checkText, maskForLog, parseBlockedWords } from "./filter.ts";
@@ -107,6 +107,8 @@ interface Origin {
   to: string | null; // who it answers
   triggeredAt: number;
   genMs: number;
+  reasoning: Answer["reasoning"];
+  reasoningTokens: number | null; // null = not reported
   batch: number;
   agesHidden: boolean; // it answers someone who mentioned being under 18
 }
@@ -189,9 +191,20 @@ export class Engine {
 
   /** Every request to a model goes through here. */
   async complete(cfg: Config, o: CompleteOpts): Promise<Answer> {
-    const a = await complete(cfg, o);
+    const { wipes } = this;
+    const a = await complete({ ...cfg, noReasoning: this.getCfg().noReasoning }, o); // a retry mustn't ask for what was just rejected
+    if (wipes !== this.wipes) return a; // all data was deleted meanwhile: nothing about it is kept
+    if (a.refused) {
+      this.setCfg({ ...this.getCfg(), noReasoning: { ...this.getCfg().noReasoning, [`${o.provider}:${o.model}`]: true } });
+      this.log("warn", `this model doesn't take a reasoning setting (${o.model}), asked it again without one. Pick a level again to retry`);
+    }
+    if (a.reasoningTokens) {
+      this.media.count("reasoningTokens", a.reasoningTokens);
+      this.log("ai", `${o.model} thought for ${a.reasoningTokens} tokens (reasoning: ${a.reasoning})`);
+      this.pushLive();
+    }
     if (a.thinking && cfg.showThinking) this.log("ai", `${o.model}'s thinking`, { quiet: true, thinking: a.thinking }); // quiet: never in Discord
-    if (a.onlyThought) this.log("warn", `model only thought, no answer (${o.model}). Raise “Max reply tokens”: its thinking counts too`);
+    if (a.onlyThought) this.log("warn", `model only thought, no answer (${o.model}). Raise “${a.reasoning === "default" || a.reasoning === "off" ? "Max reply tokens" : "Thinking budget"}”: its thinking counts too`);
     return a;
   }
 
@@ -811,9 +824,11 @@ export class Engine {
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
         : "";
       let genMs = 0;
+      let thought: Pick<Answer, "reasoning" | "reasoningTokens"> = { reasoning: "default", reasoningTokens: null };
       let answers: { to: DMessage | null; from: DMessage[]; parts: Part[] }[] = []; // from = what it answers
       for (let attempt = 1; attempt <= 2; attempt++) {
-        this.log("ai", `asking ${labelOf(cfg, cfg.provider)} (${cfg.model}) with ${history.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
+        const level = levelFor(this.getCfg(), cfg.provider, cfg.model);
+        this.log("ai", `asking ${labelOf(cfg, cfg.provider)} (${cfg.model}${level ? `, reasoning: ${level}` : ""}) with ${history.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
@@ -828,7 +843,7 @@ export class Engine {
         const typing = isLocal(cfg, cfg.provider) && cfg.typingSim && cfg.sendMode === "auto" && !crisis.size;
         if (typing) type();
         const timer = typing ? setInterval(type, 8000) : undefined; // Discord hides it after 10 s
-        const { text: raw, onlyThought } = await ask().catch((e: Error) => {
+        const { text: raw, onlyThought, reasoning, reasoningTokens } = await ask().catch((e: Error) => {
           if (!pictures.length || signal.aborted) throw e;
           this.log("warn", `${e.message}. Trying again without the pictures`); // the model may not be able to see after all
           pictures = [];
@@ -836,6 +851,7 @@ export class Engine {
           return ask();
         }).finally(() => clearInterval(timer));
         genMs += Date.now() - askedAt;
+        thought = { reasoning, reasoningTokens: reasoningTokens === null ? thought.reasoningTokens : (thought.reasoningTokens ?? 0) + reasoningTokens };
         signal.throwIfAborted();
 
         let bodies: { to: DMessage | null; from: DMessage[]; body: string }[] = [{ to: triggers && target, from: all, body: raw }];
@@ -893,7 +909,7 @@ export class Engine {
         const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
+        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),
@@ -922,7 +938,7 @@ export class Engine {
         const stopped = () => signal.aborted || this.stops !== stops || (!!triggers && !this.mayAutoReply(w));
         const maySend = () => !stopped() && !killed();
         try {
-          await this.deliver(w, [...parts], replyTo?.id ?? null, origin, maySend);
+          await this.deliver(w, [...parts], replyTo?.id ?? null, origin, maySend, sends === 1 ? genMs : 0);
         } catch (e) {
           if (this.cutBursts.delete(origin.burst)) continue; // its owner deleted it halfway
           if (stopped()) return this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
@@ -937,14 +953,14 @@ export class Engine {
     }
   }
 
-  /** Sends a reply's messages in a row, after whatever is still being sent there. Takes each one out of `left` once it's out. */
-  private deliver(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean) {
-    const turn = (this.turns.get(w.id) ?? Promise.resolve()).then(() => this.burst(w, left, replyTo, origin, maySend));
+  /** Sends a reply's messages in a row, after whatever is still being sent there. Takes each one out of `left` once it's out. `waited` = what already went by, it counts as typing. */
+  private deliver(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean, waited = 0) {
+    const turn = (this.turns.get(w.id) ?? Promise.resolve()).then(() => this.burst(w, left, replyTo, origin, maySend, waited));
     this.turns.set(w.id, turn.catch(() => {}));
     return turn;
   }
 
-  private async burst(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean) {
+  private async burst(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean, waited: number) {
     const dc = this.getDc();
     if (!dc) throw new Error("Not connected to Discord");
     const startedAt = Date.now();
@@ -960,7 +976,7 @@ export class Engine {
         const tagged = (s: string) => (n === count ? withTag(s, cfg) : s);
         const text = tagged(plain);
         await this.hold(n > 1 ? this.partGapMs() : 0, go);
-        if (cfg.typingSim) await this.type(dc, w.id, n > 1 ? this.typingMs(text.length) : Math.min(1200 + text.length * 45, 8000), go);
+        if (cfg.typingSim) await this.type(dc, w.id, n > 1 ? this.typingMs(text.length) : Math.min(1200 + text.length * 45, 8000) - waited, go);
         const sent = await dc.send(w.id, text, n === 1 && replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined, go);
         left.shift();
         this.spoke(w.id, dc.user!.id);

@@ -208,6 +208,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (local) return port === "1234" ? list("qwen3-vl-8b", "gemma-4-12b", "text-embedding-nomic") : list("llama3.2:latest", "llava:7b");
     if (base.includes("anthropic")) return list("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5");
     if (base.includes("silkcompute")) return list("deepseek-v4.1-flash-1017-uncensored", "qwen3.5-72b", "qwen3-vl-30b", "whisper-large-v3");
+    if (base.includes("openrouter") && G.__openrouter) return j({ data: G.__openrouter });
     if (base.includes("openrouter")) return url.includes("output_modalities=transcription") ? list("elevenlabs/scribe-v2", "mistralai/voxtral-mini-transcribe-3-0") : list("anthropic/claude-haiku-5-5", "z-ai/glm-5.3");
     if (base.includes("together")) return j([{ id: "meta-llama/Llama-3.3-70B" }]); // a bare array
     return list("llama-3.3-70b", "whisper-large-v3", "whisper-large-v3-turbo");

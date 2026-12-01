@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { listModels, scanLocal } from "./ai.ts";
+import { levelsOf, listModels, scanLocal } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
 import type { Alert, AppState, LogEntry, MemoryScope } from "../shared/types.ts";
 import { applyPatch, cleanChannel, loadConfig, publicConfig, saveConfig, type Config } from "./config.ts";
@@ -12,7 +12,7 @@ import { allNames, DiscordClient, displayName, type DChannel } from "./discord.t
 import { exportRun } from "./export.ts";
 import { findFfmpeg } from "./ffmpeg.ts";
 import { notify } from "./notify.ts";
-import { isProvider, missing, providerList, urlOf } from "./providers.ts";
+import { isProvider, missing, PROVIDERS, providerList, urlOf } from "./providers.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 import { deleteAll } from "./wipe.ts";
 
@@ -384,6 +384,15 @@ const routes: [string, RegExp, Handler][] = [
       modelCache.set(`${of} ${stt}`, hit);
     }
     json(res, 200, hit.models);
+  }],
+
+  ["GET", /^\/api\/reasoning$/, async (req, res) => {
+    const q = new URL(req.url ?? "", "http://x").searchParams;
+    const of = q.get("of");
+    const model = q.get("model") ?? "";
+    if (!isProvider(of)) throw new Error("Whose model?");
+    if (PROVIDERS[of].listsReasoning && !levelsOf(cfg, of, model).length) await listModels(cfg, of, false).catch(() => {}); // the model picker shows that error
+    json(res, 200, levelsOf(cfg, of, model));
   }],
 
   ["POST", /^\/api\/scan-local$/, async (req, res) => json(res, 200, await scanLocal((await readBody(req)).host))],

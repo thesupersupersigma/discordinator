@@ -1,11 +1,11 @@
 // Talks to the providers in providers.ts. They all get the same shape: one system prompt + one user message (the chat
 // transcript), which sidesteps Anthropic's strict user/assistant alternation rule.
 
-import type { Config, LocalServer, ProviderId } from "../shared/types.ts";
+import type { Config, LocalServer, ProviderId, ReasoningLevel } from "../shared/types.ts";
 import { LOOKS_VISION } from "../shared/models.ts";
 import { isIPv6 } from "node:net";
 import { splitThinking } from "./thinking.ts";
-import { cleanUrl, isLocal, labelOf, missing, optInHost, PROVIDERS, startHint, timeoutMs, urlOf } from "./providers.ts";
+import { cleanUrl, isLocal, labelOf, levelFor, missing, optInHost, PROVIDERS, reasoningOf, startHint, timeoutMs, urlOf } from "./providers.ts";
 
 /** Does the selected model get the pictures themselves? */
 export const seesPictures = (c: Config) => c.visionCapable[`${c.provider}:${c.model}`] ?? LOOKS_VISION.test(c.model);
@@ -31,6 +31,9 @@ export interface Answer {
   text: string;
   thinking: string;
   onlyThought: boolean;
+  reasoning: ReasoningLevel | "default"; // what it was really asked for
+  reasoningTokens: number | null; // null = not reported
+  refused: boolean; // it doesn't take the reasoning setting, and answered without it
 }
 
 export class ProviderError extends Error {
@@ -98,9 +101,25 @@ const idsIn = (j: any): string[] => {
   return Array.isArray(list) ? list.map((m: any) => m?.id ?? m?.name).filter((m) => typeof m === "string") : [];
 };
 
+const listed = new Map<string, { supported_efforts?: string[] | null; mandatory?: boolean }>(); // from the model lists that say it
+
+/** The levels to offer for a model. The one that's set is always among them, if it's one that gets sent. */
+export function levelsOf(cfg: Config, id: ProviderId, model: string): ReasoningLevel[] {
+  const all = Object.keys(reasoningOf(id, model)) as ReasoningLevel[];
+  if (!PROVIDERS[id].listsReasoning) return all;
+  const r = listed.get(`${id}:${model}`);
+  const efforts = r?.supported_efforts; // null = all, missing = it can only be turned off
+  const takes = (l: ReasoningLevel) => r && (l === "off" ? !r.mandatory : efforts === null || efforts?.includes(l) || (l === "max" && efforts?.includes("xhigh")));
+  return all.filter((l) => takes(l) || l === cfg.reasoning[`${id}:${model}`]);
+}
+
 export async function listModels(cfg: Config, id: ProviderId, stt: boolean): Promise<string[]> {
   const p = PROVIDERS[id];
-  const list = (path: string) => ask(cfg, id, path, {}, 20_000).then(idsIn);
+  const list = (path: string) =>
+    ask(cfg, id, path, {}, 20_000).then((j) => {
+      if (p.listsReasoning) for (const m of (listIn(j) as any[] | undefined) ?? []) if (m?.reasoning) listed.set(`${id}:${m.id}`, m.reasoning);
+      return idsIn(j);
+    });
   return list((stt && p.sttModels) || p.models || "/models").catch((e: Error) => {
     if (p.modelsFallback && e instanceof ProviderError && e.status === 404) return list(p.modelsFallback);
     throw e;
@@ -136,11 +155,14 @@ export async function scanLocal(typed: unknown = ""): Promise<LocalServer[]> {
   return found.filter((s) => s !== undefined);
 }
 
-function answer(raw: string, aside: string): Answer {
+function answer(raw: string, aside: string, tokens: unknown): Pick<Answer, "text" | "thinking" | "onlyThought" | "reasoningTokens"> {
   const { text, thinking } = splitThinking(raw);
   const all = [aside, thinking].filter(Boolean).join("\n");
-  return { text, thinking: all, onlyThought: !text.trim() && !!all };
+  const reasoningTokens = typeof tokens === "number" ? tokens : null;
+  return { text, thinking: all, onlyThought: !text.trim() && (!!all || !!reasoningTokens), reasoningTokens };
 }
+
+const refusesReasoning = (e: unknown) => e instanceof ProviderError && [400, 404, 422].includes(e.status) && /reason|think|effort|output_config/i.test(e.message);
 
 export async function complete(cfg: Config, o: CompleteOpts): Promise<Answer> {
   const p = PROVIDERS[o.provider];
@@ -149,31 +171,45 @@ export async function complete(cfg: Config, o: CompleteOpts): Promise<Answer> {
   /** Plain text, or every picture with its number in front of it. */
   const content = (block: (p: { mime: string; base64: string }) => object) =>
     pictures.length ? [...pictures.flatMap((p, i) => [{ type: "text", text: `Picture ${i + 1}:` }, block(p)]), { type: "text", text: o.user }] : o.user;
-  const post = (path: string, body: object) =>
-    ask(cfg, o.provider, path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, timeoutMs(cfg, o.provider, o.cloudMs ?? 120_000), o.signal);
+  const level = levelFor(cfg, o.provider, o.model);
+  let reasoning: Answer["reasoning"] = level ?? "default";
+  let refused = false;
+  const post = async (path: string, limit: string, body: object) => {
+    const send = (max: number, extra: object) =>
+      ask(cfg, o.provider, path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, [limit]: max, ...extra }) }, timeoutMs(cfg, o.provider, o.cloudMs ?? 120_000), o.signal);
+    const set = level && reasoningOf(o.provider, o.model)[level];
+    if (!set) return send(o.maxTokens, {});
+    const extra = typeof set === "function" ? set(cfg.thinkingBudget) : set;
+    return send(o.maxTokens + (level === "off" ? 0 : cfg.thinkingBudget), extra).catch(async (e) => {
+      if (!refusesReasoning(e)) throw e;
+      const j = await send(o.maxTokens, {}); // if this fails too, the setting may not have been the problem
+      refused = true;
+      reasoning = "default";
+      return j;
+    });
+  };
 
   if (p.api === "anthropic") {
-    const j = (await post("/messages", {
+    const j = (await post("/messages", "max_tokens", {
       model: o.model,
-      max_tokens: o.maxTokens,
       system: o.system,
       messages: [{ role: "user", content: content((p) => ({ type: "image", source: { type: "base64", media_type: p.mime, data: p.base64 } })) }],
-    })) as { content?: { type: string; text?: string; thinking?: string }[] };
+    })) as { content?: { type: string; text?: string; thinking?: string }[]; usage?: { output_tokens_details?: { thinking_tokens?: unknown } } };
     const blocks = (type: string) => (j.content ?? []).filter((b) => b.type === type);
-    return answer(blocks("text").map((b) => b.text ?? "").join(""), blocks("thinking").map((b) => b.thinking ?? "").join("\n"));
+    return { ...answer(blocks("text").map((b) => b.text ?? "").join(""), blocks("thinking").map((b) => b.thinking ?? "").join("\n"), j.usage?.output_tokens_details?.thinking_tokens), reasoning, refused };
   }
 
-  const j = (await post("/chat/completions", {
+  const j = (await post("/chat/completions", p.limit ?? "max_tokens", {
     model: o.model,
-    [p.limit ?? "max_tokens"]: o.maxTokens,
     messages: [
       { role: "system", content: o.system },
       { role: "user", content: content((p) => ({ type: "image_url", image_url: { url: `data:${p.mime};base64,${p.base64}` } })) },
     ],
-  })) as { choices?: { message?: { content?: string | { type: string; text?: string; thinking?: unknown }[] | null; reasoning_content?: unknown; reasoning?: unknown } }[] };
+  })) as { choices?: { message?: { content?: string | { type: string; text?: string; thinking?: unknown }[] | null; reasoning_content?: unknown; reasoning?: unknown } }[]; usage?: { completion_tokens_details?: { reasoning_tokens?: unknown }; reasoning_tokens?: unknown } };
   const m = j.choices?.[0]?.message;
   const c = m?.content ?? "";
   const parts = Array.isArray(c) ? c : [{ type: "text", text: c, thinking: null }];
   const aside = [m?.reasoning_content || m?.reasoning, ...parts.map((p) => p.thinking)].filter(Boolean); // Mistral's comes in pieces
-  return answer(parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join(""), aside.map((t) => (typeof t === "string" ? t : JSON.stringify(t))).join("\n"));
+  const tokens = j.usage?.completion_tokens_details?.reasoning_tokens ?? j.usage?.reasoning_tokens;
+  return { ...answer(parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join(""), aside.map((t) => (typeof t === "string" ? t : JSON.stringify(t))).join("\n"), tokens), reasoning, refused };
 }

@@ -7,7 +7,7 @@ import { DataCard } from "./DataCard.tsx";
 import { DebugCard } from "./DebugCard.tsx";
 import { MemoryCard } from "./MemoryCard.tsx";
 import { MediaCard } from "./MediaCard.tsx";
-import { ModelPicker } from "./ModelPicker.tsx";
+import { ModelPicker, ReasoningPicker } from "./ModelPicker.tsx";
 import { LocalScan, ProviderPicker, ProviderSetup, SavedKeys } from "./Providers.tsx";
 import { Button, Card, Field, Segmented, Slider, Switch, useToast } from "./ui.tsx";
 
@@ -53,10 +53,14 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         <motion.div key={c.provider} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="stack">
           <ProviderSetup state={state} id={c.provider} set={set} />
           <ModelPicker key={`${provider.url} ${keyRev}`} of={c.provider} value={c.model} ready={provider.ready} onPick={(model) => set({ model })} />
+          <ReasoningPicker state={state} of={c.provider} model={c.model} set={set} />
           <Button onClick={test} loading={testing} disabled={!provider.ready || !c.model}>
             <FlaskConical size={16} /> Test it
           </Button>
         </motion.div>
+        {Object.values(c.reasoning).some((l) => l !== "off") && (
+          <Slider label="Thinking budget" value={c.thinkingBudget} min={1024} max={32000} step={256} unit=" tokens" onCommit={(v) => set({ thinkingBudget: v })} hint="Added to the token limit of every model that's set to think, so that there's room left for the answer." />
+        )}
         <Switch checked={c.showThinking} onChange={(v) => set({ showThinking: v })} label="Show thinking in the log" hint="Only here, folded up. A model's thinking is always cut out of what it answers." />
         <LocalScan state={state} set={set} />
         {[c.provider, c.visionProvider, c.sttProvider].some((id) => state.providers[id].group !== "cloud") && (
