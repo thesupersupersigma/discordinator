@@ -552,6 +552,21 @@ optional "scan this address".
 - Hints checked against lmstudio.ai/docs/developer/core/server/settings and docs.ollama.com/faq.
 - A name like `nas.local` is trusted by its name: if DNS says it's elsewhere, plain http goes there.
 
+### 1.23 Task 08: reasoning effort + thinking leak fix — 2026-12-01
+**Decision (Super): per-model reasoning effort dropdown.**
+`prompts/08_reasoning_effort.md`.
+- Found while scoping: nothing strips `<think>…</think>` from model output,
+  and DeepSeek/GLM/Qwen/local models often put their thinking in the reply
+  text, so it could be posted to Discord as the account's message. Part A
+  strips thinking from every output before anything parses it.
+- Reasoning: Default / Off / Minimal / Low / Medium / High / Max per model,
+  only levels the provider supports, each provider's field verified against
+  its docs. Thinking budget handled so replies don't come back empty; time
+  spent thinking counts toward the typing delay.
+- Also: this PC's own network addresses (e.g. the Radmin IP LM Studio
+  displays) count as localhost, no plain-http opt-in needed (tester case,
+  1.22).
+
 ---
 
 ## 2. Under Consideration
@@ -692,6 +707,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (evening)**: Task 07 built (LAN/VPN servers). Task 08 written
+  (1.23: reasoning dropdown, thinking-leak fix, own-PC addresses).
 
 - **2026-12-01 (night)**: Task 07 built (1.22, "model servers on another PC"): plain http to private networks, opt-in for
   other addresses, "scan this address". Tested against the mock and in headless Chrome only: no real second PC or VPN.
