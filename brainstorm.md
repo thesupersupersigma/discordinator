@@ -356,6 +356,27 @@ especially voice messages. `prompts/03_media.md`.**
   checked before every part; first part is the Discord reply, the rest are
   plain messages; AI tag on the last part only; filter checks parts singly
   and joined; draft mode edits parts separately; per-part experiment events.
+- Update (2026-12-01, Super): models are **not** restricted to DeepSeek/GLM;
+  any model from any provider must work (they're just good messy-output test
+  fixtures). His Discord example: three short messages in a row, the last
+  one edited afterwards.
+- **Message edits added to Task 04 (Super):** the model can edit a message it
+  just sent (send → short delay → PATCH; Discord shows "(edited)"). The app
+  never makes mistakes or edits by itself: the syntax is only made
+  *available* (toggle, default on); whether to use it is up to Super's system
+  prompt. Incoming edits from others (`MESSAGE_UPDATE`) update the context.
+
+### 1.18 Task 05 scope: any provider from a dropdown — 2026-12-01
+**Decision (Super): the provider picker becomes a dropdown with every major
+API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
+- One provider registry: Anthropic (native) + OpenAI-compatible providers
+  (OpenAI, Silk, OpenRouter, Groq, Together, Fireworks, DeepSeek, Mistral,
+  xAI, Gemini, Cerebras, DeepInfra, Perplexity) + local (LM Studio, Ollama)
+  + custom base URL. Claude Code verifies each base URL against current docs.
+- Keys stored per provider; a key only ever goes to its own provider;
+  old `anthropicKey`/`silkKey`/speech-to-text settings migrate automatically.
+- Main model, vision model and speech-to-text all pick from the same list.
+- Runs after Task 04.
 
 ---
 
@@ -497,6 +518,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01**: Task 04 gains model-driven message edits; Task 05 written
+  (1.18: provider dropdown, any provider). No model is forced.
 
 - **2026-12-01**: Experiment models noted; Task 04 written (1.17: split
   replies into several messages).
