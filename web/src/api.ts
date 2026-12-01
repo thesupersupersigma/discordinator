@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LogEntry, ProviderId, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
+import type { Alert, AppState, ChannelInfo, Draft, GuildInfo, Live, LogEntry, Part, ProviderId, RunInfo, RunSummary, WatchedChannel } from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
@@ -23,7 +23,7 @@ export const api = {
   watch: (channel: WatchedChannel, on: boolean) => call<AppState>("/api/watch", { channel, on }),
   run: (running: boolean) => call<AppState>("/api/run", { running }),
   replyNow: (channelId: string) => call<{ ok: true }>("/api/reply-now", { channelId }),
-  sendDraft: (id: string, content: string) => call<{ ok: true }>(`/api/drafts/${id}/send`, { content }),
+  sendDraft: (id: string, parts: Part[]) => call<{ ok: true }>(`/api/drafts/${id}/send`, { parts }),
   discardDraft: (id: string) => call<{ ok: true }>(`/api/drafts/${id}/discard`, {}),
   alert: (id: string, action: "dismiss" | "takeover" | "resume") => call<AppState>(`/api/alerts/${id}/${action}`, {}),
   kill: (scope: "all" | "channel" | "user", on: boolean, who?: { id: string; name?: string }) => call<AppState>(`/api/kill/${scope}`, { id: who?.id, name: who?.name, on }),

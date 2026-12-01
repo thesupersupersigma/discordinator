@@ -12,6 +12,9 @@
 // MOCK_BAD=1 → the model's first answer contains a slur (filter retry test); MOCK_BAD=2 → always does.
 // MOCK_BAD_FORMAT=1 → when several people are waiting, ignore the <reply> block format (fallback test).
 // API key "bad-key" → the provider's /models answers 401.
+//   curl "localhost:7999/edit?id=12&text=yo"               → someone edits that message
+//
+// MOCK_BODY="a\n|||\nb" → what each reply says (inside the <reply> blocks too, unlike MOCK_TEXT).
 // MOCK_TEXT="hey" → the model always answers that. MOCK_429=1 → Discord rate limits every send.
 // MOCK_STT="text" / MOCK_CAPTION="text" → what the fake speech-to-text / vision model answer; MOCK_STT_FAIL=500 and
 // MOCK_VISION_FAIL=500 → they fail with that status. Tests put real files in globalThis.__files (path → Buffer).
@@ -38,6 +41,8 @@ const GENERAL = "700000000000000001";
 const CHANNELS: Record<string, string> = { general: GENERAL, memes: "700000000000000002", dm: "600000000000000001" };
 const sent: any[] = [];
 const prompts: any[] = [];
+const patched: any[] = []; // message edits sent to Discord
+const typing: number[] = []; // when "is typing…" was sent
 const stt: any[] = []; // speech-to-text requests
 const captions: any[] = []; // requests to the vision model
 const downloads: string[] = [];
@@ -72,12 +77,24 @@ globalThis.fetch = (async (input: any, init?: any) => {
     if (p === "/guilds/900000000000000002/channels") return j([{ id: "710000000000000001", type: 0, name: "scripting", position: 0 }]);
     if (p === "/users/@me/channels") return j([{ id: "600000000000000001", type: 1, recipients: [USERS.bob], last_message_id: "5" }]);
     const chan = Object.values(CHANNELS).find((id) => p.startsWith(`/channels/${id}/messages`));
-    if (chan && init?.method !== "POST") return j(history.filter((m) => m.channel_id === chan).slice(0, 50));
-    if (p.endsWith("/typing")) return new Response(null, { status: 204 });
+    if (chan && !["POST", "PATCH"].includes(init?.method)) return j(history.filter((m) => m.channel_id === chan).slice(0, 50));
+    if (p.endsWith("/typing")) {
+      typing.push(Date.now());
+      return new Response(null, { status: 204 });
+    }
+    if (chan && init?.method === "PATCH") {
+      if (process.env.MOCK_PATCH_FAIL) return j({ message: "Unknown Message" }, 404);
+      const msg = history.find((m) => p.endsWith(`/${m.id}`));
+      const body = JSON.parse(init.body);
+      patched.push({ ...body, id: msg.id, at: Date.now() });
+      msg.content = body.content;
+      return j(msg);
+    }
+    if (chan && init?.method === "POST" && process.env.MOCK_SEND_FAIL && sent.length >= Number(process.env.MOCK_SEND_FAIL)) return j({ message: "Missing Access" }, 403);
     if (chan) {
       if (process.env.MOCK_429) return j({ retry_after: 0.1 }, 429);
       const body = JSON.parse(init.body);
-      sent.push({ ...body, channel_id: chan });
+      sent.push({ ...body, channel_id: chan, id: String(nextId), at: Date.now() });
       const msg = { id: String(nextId++), channel_id: chan, author: ME, content: body.content, type: 0 };
       history.unshift(msg);
       return j(msg);
@@ -113,9 +130,9 @@ globalThis.fetch = (async (input: any, init?: any) => {
     prompts.push(body);
     const c = (G.__calls = (G.__calls ?? 0) + 1);
     if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS));
-    let text = `Super: mock reply #${c}`;
+    let text = process.env.MOCK_BODY ?? `Super: mock reply #${c}`;
     const ids = [...JSON.stringify(body).matchAll(/- id (\d+), from /g)].map((m) => m[1]); // several people waiting
-    if (ids.length && !process.env.MOCK_BAD_FORMAT) text = ids.map((id) => `<reply to="${id}">mock reply #${c} to ${id}</reply>`).join("\n");
+    if (ids.length && !process.env.MOCK_BAD_FORMAT) text = ids.map((id) => `<reply to="${id}">${process.env.MOCK_BODY ?? `mock reply #${c} to ${id}`}</reply>`).join("\n");
     if (process.env.MOCK_TEXT) text = process.env.MOCK_TEXT;
     if (process.env.MOCK_BAD === "1" && c === 1) text = "he said n" + "i" + "gg" + "ers lmao";
     if (process.env.MOCK_BAD === "2") text = "n 1 g g a";
@@ -206,6 +223,14 @@ createServer((req, res) => {
     res.end(JSON.stringify({ fired: msg.id }));
     return;
   }
+  if (u.pathname === "/edit") {
+    const msg = history.find((m) => m.id === u.searchParams.get("id"));
+    msg.content = u.searchParams.get("text");
+    msg.edited_timestamp = new Date().toISOString();
+    G.__ws?.push({ op: 0, t: "MESSAGE_UPDATE", s: ++seq, d: structuredClone(msg) });
+    res.end("{}");
+    return;
+  }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads }, null, 2));
+  res.end(JSON.stringify({ sent, patched, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads }, null, 2));
 }).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord/Anthropic/Silk are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));

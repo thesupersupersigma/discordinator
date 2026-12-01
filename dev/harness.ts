@@ -31,9 +31,10 @@ await client.login();
 client.on("message", (m) => void engine.onMessage(m));
 await new Promise<void>((r) => client.on("status", (s) => s === "ready" && r()));
 
-export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; promptCount: number; lastPrompt: any; stt: any[]; captions: any[]; downloads: string[] };
+export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; patched: any[]; typing: number[]; promptCount: number; lastPrompt: any; stt: any[]; captions: any[]; downloads: string[] };
 export const fire = async (from: string, text: string, how = "mention=1") =>
   ((await (await fetch(`http://127.0.0.1:7999/fire?from=${from}&text=${encodeURIComponent(text)}&${how}`)).json()) as { fired: string }).fired;
+export const edit = (id: string, text: string) => fetch(`http://127.0.0.1:7999/edit?id=${id}&text=${encodeURIComponent(text)}`);
 export const ref = (s: any) => s.message_reference?.message_id;
 export const outs = () => logs.filter((l) => l.level === "out");
 export const logged = (s: string) => logs.some((l) => l.text.includes(s));
@@ -47,10 +48,11 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   cfg = { ...DEFAULTS, anthropicKey: "k", sendMode: "auto", cooldownSec: 0, typingSim: false, watched, ...patch };
   logs = [];
   process.env.MOCK_DELAY_MS = "150";
-  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL"]) delete process.env[k];
+  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_BODY", "MOCK_SEND_FAIL", "MOCK_PATCH_FAIL", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL"]) delete process.env[k];
   runs = new RunLog((text) => assert.fail(text));
   engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs, (c) => { cfg = c; });
   engine.batchGapMs = () => 60;
+  engine.partGapMs = () => 60;
   engine.running = true;
   const before = await mock();
   try {

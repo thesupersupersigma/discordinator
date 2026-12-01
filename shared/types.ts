@@ -162,7 +162,7 @@ export interface Draft {
   replyToText: string | null;
   answers: string[]; // ids of the people this answers
   held: boolean; // crisis topic: only the owner can send it
-  content: string;
+  parts: Part[]; // without the AI tag, that's added when it's sent
   createdAt: number;
 }
 

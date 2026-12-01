@@ -106,7 +106,7 @@ function Workspace({ state, onState, logs, clearLogs }: { state: AppState; onSta
         </div>
         <div className="col col-live">
           <RunPanel state={state} onState={onState} />
-          <DraftsPanel drafts={state.drafts} />
+          <DraftsPanel drafts={state.drafts} tag={state.config.aiTag} />
           <ExperimentPanel state={state} onState={onState} />
           <LogFeed logs={logs} onClear={clearLogs} />
         </div>

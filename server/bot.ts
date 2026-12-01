@@ -84,11 +84,24 @@ export function parseReplies(raw: string, ids: string[]): Map<string, string> {
   return out;
 }
 
+/** What the browser wants sent instead of the draft. */
+function checkParts(v: unknown): Part[] {
+  if (!Array.isArray(v) || v.length > 20) throw new Error("Bad draft");
+  const text = (s: unknown) => {
+    if (typeof s !== "string") throw new Error("Bad draft");
+    return s.trim().slice(0, 2000);
+  };
+  const parts = v.map((p) => ({ text: text(p?.text), edit: p?.edit ? text(p.edit) || null : null })).filter((p) => p.text);
+  if (!parts.length) throw new Error("The draft is empty");
+  return parts;
+}
+
 /** How a message came to be; logged with it when it's finally sent. */
 interface Origin {
   prompt: string;
   provider: string;
   model: string;
+  to: string | null; // who it answers
   triggeredAt: number;
   genMs: number;
   batch: number;
@@ -100,7 +113,16 @@ const namesIt = (text: string, names: string[]) => names.some((n) => new RegExp(
 export class Engine {
   drafts = new Map<string, Draft>();
   batchGapMs = () => 1500 + Math.random() * 2500; // tests shorten it
+  partGapMs = () => 400 + Math.random() * 2100; // between the messages of one reply
+  /** How long a message takes to type. Capped, so that a long one can't block the channel for minutes. */
+  typingMs = (chars: number) => {
+    const { typingWpm, typingJitter } = this.getCfg();
+    const spread = 1 + ((Math.random() * 2 - 1) * typingJitter) / 100;
+    return Math.min(((chars * 60_000) / (typingWpm * 5)) * spread, 60_000); // a word = 5 characters
+  };
   private on = false;
+  private stops = 0; // how often ■ was pressed
+  private turns = new Map<string, Promise<void>>(); // per channel: the burst being sent, so the next one waits for it
   private lastSend = new Map<string, number>(); // a new draft counts as a send
   private busy = new Set<string>(); // channels being handled: generating, sending or waiting out the cooldown
   private queue = new Map<string, DMessage[]>(); // direct triggers waiting, per channel, oldest first
@@ -132,6 +154,7 @@ export class Engine {
     return this.on;
   }
   set running(on: boolean) {
+    if (this.on && !on) this.stops++;
     this.on = on;
     if (on) return;
     this.queue.clear();
@@ -637,8 +660,8 @@ export class Engine {
       }
 
       let sends = 0;
+      const stops = this.stops;
       for (const [i, { to, from, parts }] of answers.entries()) {
-        const text = withTag(parts.map((p) => p.text).join("\n"), cfg);
         const killed = () => from.some((m) => this.userKilled(m.author.id));
         if (killed()) {
           this.log("info", "dropped a reply to someone on your kill list");
@@ -647,7 +670,7 @@ export class Engine {
         const held = from.some((m) => crisis.has(m));
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
+        const origin: Origin = { to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, batch: triggers?.length ?? 1, agesHidden };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),
@@ -657,14 +680,14 @@ export class Engine {
             replyToText: replyTo ? `${displayName(replyTo.author)}: ${this.text(replyTo).slice(0, 120)}` : null,
             answers: from.map((m) => m.author.id),
             held,
-            content: text,
+            parts,
             createdAt: Date.now(),
           };
           this.drafts.set(draft.id, draft);
           this.origins.set(draft.id, origin);
           this.lastSend.set(w.id, Date.now());
           this.emit("drafts", [...this.drafts.values()]);
-          this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${text}`);
+          this.log("ai", `draft ready for ${channelLabel(w)} (not sent yet, hit Send on the Drafts card): ${parts.map((p) => p.text).join(" / ")}`);
           continue;
         }
         if (sends++ > 0 && !cfg.typingSim) await sleep(this.batchGapMs()); // fake typing is already a gap
@@ -673,13 +696,13 @@ export class Engine {
           this.log("info", `listening to the voice message first: the reply goes out in ${Math.ceil(listening / 1000)}s (⚡ sends it now)`);
           await this.wait(w.id, listening);
         }
-        const stopped = () => signal.aborted || (!!triggers && !this.mayAutoReply(w));
+        const stopped = () => signal.aborted || this.stops !== stops || (!!triggers && !this.mayAutoReply(w));
         const maySend = () => !stopped() && !killed();
         try {
-          await this.deliver(w, text, replyTo?.id ?? null, origin, maySend);
+          await this.deliver(w, [...parts], replyTo?.id ?? null, origin, maySend);
         } catch (e) {
           if (stopped()) return this.log("info", `stopped — not sending ${answers.length - i} finished repl${answers.length - i === 1 ? "y" : "ies"}`);
-          this.log("error", (e as Error).message); // one failed send shouldn't cost the others their answer
+          this.log(killed() ? "info" : "error", (e as Error).message); // one failed send shouldn't cost the others their answer
         }
       }
     } catch (e) {
@@ -690,40 +713,84 @@ export class Engine {
     }
   }
 
-  private async deliver(w: WatchedChannel, text: string, replyTo: string | null, origin: Origin | undefined, maySend: () => boolean) {
-    const cfg = this.getCfg();
-    const dc = this.getDc();
-    if (!dc) throw new Error("Not connected to Discord");
-    if (!maySend()) throw new Error("Stopped before sending");
-    if (cfg.typingSim) {
-      await dc.typing(w.id).catch(() => {});
-      await sleep(Math.min(1200 + text.length * 45, 8000));
-    }
-    const sent = await dc.send(w.id, text, replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined, maySend);
-    this.lastAuthor.set(w.id, dc.user!.id);
-    this.lastSend.set(w.id, Date.now());
-    this.log("out", `${channelLabel(w)} — you: ${text}`);
-    const { prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
-    this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: replyTo, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
-    this.pushLive();
+  /** Sends a reply's messages in a row, after whatever is still being sent there. Takes each one out of `left` once it's out. */
+  private deliver(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean) {
+    const turn = (this.turns.get(w.id) ?? Promise.resolve()).then(() => this.burst(w, left, replyTo, origin, maySend));
+    this.turns.set(w.id, turn.catch(() => {}));
+    return turn;
   }
 
-  async sendDraft(id: string, content?: string) {
+  private async burst(w: WatchedChannel, left: Part[], replyTo: string | null, origin: Origin | undefined, maySend: () => boolean) {
+    const dc = this.getDc();
+    if (!dc) throw new Error("Not connected to Discord");
+    const go = () => maySend() && this.getDc() === dc;
+    const startedAt = Date.now();
+    const count = left.length;
+    try {
+      for (let n = 1; n <= count; n++) {
+        const cfg = this.getCfg();
+        const text = n === count ? withTag(left[0].text, cfg) : left[0].text;
+        await this.hold(n > 1 ? this.partGapMs() : 0, go);
+        if (cfg.typingSim) await this.type(dc, w.id, n > 1 ? this.typingMs(text.length) : Math.min(1200 + text.length * 45, 8000), go);
+        const sent = await dc.send(w.id, text, n === 1 && replyTo ? { messageId: replyTo, guildId: w.guildId } : undefined, go);
+        left.shift();
+        this.lastAuthor.set(w.id, dc.user!.id);
+        this.lastSend.set(w.id, Date.now());
+        this.log("out", `${channelLabel(w)} — you${count > 1 ? ` (${n}/${count})` : ""}: ${text}`);
+        const { to: _to, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
+        this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: n === 1 ? replyTo : null, latencyMs: triggeredAt && Date.now() - triggeredAt, ...rest }, prompt);
+        this.pushLive();
+      }
+    } finally {
+      const out = count - left.length;
+      if (left.length && out) this.log("info", `sent only ${out} of ${count} parts`);
+      else if (count > 1 && !left.length) this.log("info", `sent ${count}-part reply${origin?.to ? ` to ${origin.to}` : ""} (${Array.from({ length: count }, (_, i) => `${i + 1}/${count}`).join(", ")}) in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
+    }
+  }
+
+  /** Waits, unless it's stopped meanwhile: then it throws. */
+  private async hold(ms: number, go: () => boolean) {
+    const until = Date.now() + ms;
+    for (;;) {
+      if (!go()) throw new Error("Stopped before sending");
+      const left = until - Date.now();
+      if (left <= 0) return;
+      await sleep(Math.min(left, 250));
+    }
+  }
+
+  /** "is typing…" for that long; Discord hides it after 10 s, so it's sent again. */
+  private async type(dc: DiscordClient, channelId: string, ms: number, go: () => boolean) {
+    const until = Date.now() + ms;
+    do {
+      await dc.typing(channelId).catch(() => {});
+      await this.hold(Math.min(until - Date.now(), 8000), go);
+    } while (until - Date.now() > 0);
+  }
+
+  /** `edited` = the owner's version of it, straight from the browser. */
+  async sendDraft(id: string, edited?: unknown) {
     const d = this.drafts.get(id);
     if (!d) throw new Error("Draft not found");
     const w = this.watched(d.channelId) ?? { id: d.channelId, name: d.channelLabel, guildId: null, guildName: "" };
     const killed = () => d.answers.some((u) => this.userKilled(u));
     if (killed()) throw new Error("This answers someone on your kill list. Resume them first.");
-    const text = (content ?? d.content).slice(0, 2000);
+    const parts = edited === undefined ? d.parts : checkParts(edited);
+    const left = [...parts];
     const job = { channelId: d.channelId, ctrl: new AbortController() };
+    const stops = this.stops;
+    const origin = this.origins.get(id);
     this.drafts.delete(id);
+    this.origins.delete(id);
     this.emit("drafts", [...this.drafts.values()]);
     this.inflight.add(job);
     try {
-      await this.deliver(w, text, d.replyTo, this.origins.get(id), () => !job.ctrl.signal.aborted && !killed());
-      this.origins.delete(id);
+      await this.deliver(w, left, d.replyTo, origin, () => !job.ctrl.signal.aborted && this.stops === stops && !killed());
     } catch (e) {
-      this.drafts.set(id, { ...d, content: text }); // never lose what the owner wrote
+      // never lose what the owner wrote; a new id if some of it is out, so an editor still showing all of it can't send that twice
+      const back = left.length === parts.length ? { ...d, parts } : { ...d, id: crypto.randomUUID(), parts: left, replyTo: null, replyToText: null };
+      if (left.length) this.drafts.set(back.id, back);
+      if (left.length && origin) this.origins.set(back.id, origin);
       this.emit("drafts", [...this.drafts.values()]);
       this.log("error", (e as Error).message);
       throw e;

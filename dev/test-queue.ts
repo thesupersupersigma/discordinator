@@ -143,8 +143,8 @@ await test("a draft that fails to send comes back with the owner's edits", { sen
   await until("draft", () => engine.drafts.size === 1);
   process.env.MOCK_429 = "1";
   const [id] = engine.drafts.keys();
-  await assert.rejects(engine.sendDraft(id, "my own words"));
-  assert.equal(engine.drafts.get(id)!.content, "my own words");
+  await assert.rejects(engine.sendDraft(id, [{ text: "my own words", edit: null }]));
+  assert.equal(engine.drafts.get(id)!.parts[0].text, "my own words");
 });
 
 await test("a blocked reply never leaves, even in the multi-reply path", {}, async (t) => {

@@ -1,18 +1,21 @@
 import { AnimatePresence, motion } from "motion/react";
-import { CornerDownRight, PencilLine, Send, Trash2 } from "lucide-react";
-import { useState } from "react";
-import type { Draft } from "../../../shared/types.ts";
+import { ArrowDown, ArrowUp, CornerDownRight, PencilLine, Plus, Send, Trash2, X } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
+import type { Draft, Part } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { Button, useAction } from "./ui.tsx";
 
-function DraftCard({ d }: { d: Draft }) {
-  const [text, setText] = useState(d.content);
+function DraftCard({ d, tag }: { d: Draft; tag: string }) {
+  const [parts, setParts] = useState(() => d.parts.map((p) => ({ ...p, key: crypto.randomUUID() })));
+  const change = (i: number, p: Partial<Part>) => setParts(parts.map((x, n) => (n === i ? { ...x, ...p } : x)));
+  const swap = (i: number, j: number) => setParts(parts.map((x, n) => (n === i ? parts[j] : n === j ? parts[i] : x)));
+  const onKeyDown = (e: KeyboardEvent) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && send();
   const [sending, setSending] = useState(false);
   const act = useAction();
   const send = act(async () => {
     setSending(true);
     try {
-      await api.sendDraft(d.id, text);
+      await api.sendDraft(d.id, parts.map(({ text, edit }) => ({ text, edit })));
     } finally {
       setSending(false);
     }
@@ -36,7 +39,22 @@ function DraftCard({ d }: { d: Draft }) {
           <CornerDownRight size={13} /> {d.replyToText}
         </div>
       )}
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={Math.min(6, Math.max(2, Math.ceil(text.length / 60)))} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && send()} />
+      {parts.map((p, i) => (
+        <div key={p.key} className="draft-part">
+          <textarea aria-label={`Message ${i + 1}`} value={p.text} onChange={(e) => change(i, { text: e.target.value })} rows={Math.min(6, Math.max(parts.length > 1 ? 1 : 2, Math.ceil(p.text.length / 60), p.text.split("\n").length))} onKeyDown={onKeyDown} />
+          {parts.length > 1 && (
+            <div className="draft-part-tools">
+              <button className="link" title="Move up" aria-label={`Move message ${i + 1} up`} disabled={i === 0} onClick={() => swap(i, i - 1)}><ArrowUp size={14} /></button>
+              <button className="link" title="Move down" aria-label={`Move message ${i + 1} down`} disabled={i === parts.length - 1} onClick={() => swap(i, i + 1)}><ArrowDown size={14} /></button>
+              <button className="link" title="Remove" aria-label={`Remove message ${i + 1}`} onClick={() => setParts(parts.filter((_, n) => n !== i))}><X size={14} /></button>
+            </div>
+          )}
+        </div>
+      ))}
+      <button className="link draft-add" disabled={parts.length >= 20} onClick={() => setParts([...parts, { text: "", edit: null, key: crypto.randomUUID() }])}>
+        <Plus size={13} /> add a message
+      </button>
+      {tag && <div className="hint">“{tag}” is added to the last one when it's sent.</div>}
       <div className="draft-actions">
         <span className="hint">Ctrl+Enter to send</span>
         <Button variant="subtle" onClick={act(() => api.discardDraft(d.id))}>
@@ -50,7 +68,7 @@ function DraftCard({ d }: { d: Draft }) {
   );
 }
 
-export function DraftsPanel({ drafts }: { drafts: Draft[] }) {
+export function DraftsPanel({ drafts, tag }: { drafts: Draft[]; tag: string }) {
   return (
     <AnimatePresence>
       {drafts.length > 0 && (
@@ -66,7 +84,7 @@ export function DraftsPanel({ drafts }: { drafts: Draft[] }) {
           <div className="drafts-list">
             <AnimatePresence initial={false}>
               {[...drafts].reverse().map((d) => (
-                <DraftCard key={d.id} d={d} />
+                <DraftCard key={d.id} d={d} tag={tag} />
               ))}
             </AnimatePresence>
           </div>

@@ -308,8 +308,8 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["POST", /^\/api\/drafts\/([\w-]+)\/send$/, async (req, res, [id]) => {
-    const { content } = await readBody(req);
-    await engine.sendDraft(id, typeof content === "string" ? content : undefined);
+    const { parts } = await readBody(req);
+    await engine.sendDraft(id, parts);
     json(res, 200, { ok: true });
   }],
 

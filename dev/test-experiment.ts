@@ -397,14 +397,15 @@ await test("kills keep the owner's drafts, put an unsent one back, and block dra
   await until("draft", () => engine.drafts.size === 1);
   const [id] = engine.drafts.keys();
   cfg.typingSim = true;
-  const sending = assert.rejects(engine.sendDraft(id, "my edit"));
+  const mine = [{ text: "my edit", edit: null }];
+  const sending = assert.rejects(engine.sendDraft(id, mine));
   await sleep(100);
   engine.killAll(true);
   await sending;
-  assert.equal(engine.drafts.get(id)!.content, "my edit");
+  assert.equal(engine.drafts.get(id)!.parts[0].text, "my edit");
   engine.killAll(false);
   engine.killUser(BOB, true);
-  await assert.rejects(engine.sendDraft(id, "my edit"), /kill list/);
+  await assert.rejects(engine.sendDraft(id, mine), /kill list/);
   assert.equal(engine.drafts.size, 1);
   assert.equal((await t.sent()).length, 0);
 });
@@ -474,7 +475,7 @@ await test("crisis: that reply is held as a draft and the owner alerted, everyon
   assert.deepEqual([alert.kind, alert.user?.name, alert.messages[0].text], ["crisis", "Alice", "@Super i want to kill myself"]);
   assert.deepEqual(only(id, "guardrail").map((e) => e.guardrail), ["crisis"]);
   assert.deepEqual(cfg.stoppedChannels, {}, "nothing is paused");
-  await engine.sendDraft(draft.id, "hey are you ok? talk to me");
+  await engine.sendDraft(draft.id, [{ text: "hey are you ok? talk to me", edit: null }]);
   assert.equal((await t.sent()).at(-1).content, "hey are you ok? talk to me");
 });
 
