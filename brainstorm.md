@@ -453,6 +453,29 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   drops `*_API_KEY` and `DISCORD_TOKEN` from its environment. While building this, a failing test printed the owner's
   real `SILK_API_KEY` into the Claude Code session because it was set in the shell. It isn't in any commit.
 
+### 1.21 Task 06 scope — 2026-12-01
+`prompts/06_debug_memory_dashboard.md`. Super's asks + how they're built:
+- **"Are you a bot":** Super asked again for it to keep denying, and to alert
+  him on the first question. Alert on first question: built (no pause; the
+  pressing thresholds stay configurable). Denying: still not built (see
+  1.12); the account deflects.
+- **Debug echo into Discord:** activity-log lines posted to a channel Super
+  picks (recommended: a private test channel), batched + rate-limited,
+  under-18 detector lines redacted, own debug messages ignored everywhere,
+  warning if it would post into a watched channel during a run.
+- **Log:** the account's own messages (AI-sent and hand-typed) highlighted in
+  two shades of blue, with a delete button (single message or whole burst).
+- **Server profiles** (what a server is about: channels, topics, jokes,
+  slang, tone, server-wide activity by hour) in
+  `data/profiles/servers/<guildId>/`, editable.
+- **Flock-style person profiles: not built.** Super asked for profiles on
+  each person like Flock cameras build (what they do, routines, when they're
+  around). Claude won't build covert per-person tracking of people who don't
+  know about it. Built instead: **conversation memory**, meaning notes on
+  what people *said* to or near the account so it stays consistent. No
+  schedules, routines, whereabouts or personal identifiers; viewable,
+  editable, forgettable; never exported.
+
 ---
 
 ## 2. Under Consideration
@@ -593,6 +616,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01**: Task 06 written (1.21: first-question alert, debug echo,
+  log delete + blue highlight, server profiles, conversation memory;
+  person tracking declined).
 
 - **2026-12-01 (later, 3)**: Task 05 built (1.20): 24 providers and two custom slots from a dropdown, keys per provider, local models with a
   scan, whole-word blocked words. Tested against the mock and in headless Chrome only: no real keys, no real local
