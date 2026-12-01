@@ -124,7 +124,13 @@ The main model, the vision model and speech-to-text each have their own provider
 | **Local** | LM Studio · Ollama · llama.cpp server · KoboldCpp · Jan · vLLM · text-generation-webui · LocalAI; for speech-to-text also whisper.cpp server and Speaches |
 | **Custom** | two slots for any OpenAI-compatible server: a name, an address (https://, or http:// on this PC and private networks) and a key if it needs one |
 
-**Model** is a searchable dropdown. It loads the provider's list by itself (**refresh** re-fetches it); the last item lets you type a custom model ID. If a reasoning model answers nothing, raise **Max reply tokens**: its thinking counts too.
+**Model** is a searchable dropdown. It loads the provider's list by itself (**refresh** re-fetches it); the last item lets you type a custom model ID.
+
+**Reasoning** (under each model dropdown) sets how much that model thinks: *Default* (its own behaviour), *Off*, *Minimal*, *Low*, *Medium*, *High*, *Max*. Only what the provider documents for that model is listed. On some models *Off* only means as little as they allow.
+- Above *Off*, the **Thinking budget** is added to the token limit, so the answer still fits. On *Default* the thinking counts as reply tokens: if the log says "model only thought, no answer", raise **Max reply tokens**.
+- A model that rejects the setting is asked again without it, and that's remembered. Picking a level tries again.
+- Time spent waiting for the model counts toward the fake typing.
+- Thinking is always cut out of what a model writes. **Show thinking in the log** shows it in the panel, and nowhere else. Reasoning tokens are counted under **Media → Used per day**.
 
 ### Local models
 Free, private, no API key.
@@ -134,6 +140,7 @@ Free, private, no API key.
 
 - **On another PC** (home network or VPN): put its address in the address field (`http://192.168.1.20:1234/v1`), or type the PC under **Scan this address**. On that PC, turn on **Serve on Local Network** in LM Studio's server settings, or set `OLLAMA_HOST=0.0.0.0` and restart Ollama, and allow the port through Windows Firewall. Anyone on that network can then use the server.
 - Plain http:// works for private addresses (10.x, 172.16-31.x, 192.168.x, 100.64-127.x like Tailscale, 169.254.x, private IPv6) and names like `desktop-pc`, `.local`, `.lan`, `.home.arpa`, `.internal`, `.ts.net`. Radmin VPN and Hamachi use public ranges: tick **Allow plain http:// to this address**. It counts for that exact address and port; the key and the chat aren't encrypted on the way. Unticking it forgets the address and its key.
+- This PC's own addresses (like the Radmin one LM Studio shows) count as localhost and need no tick. While that VPN is off, nothing is sent there.
 - Without an address, the scan only looks at the usual ports of this PC. On another port, change the address; changing it forgets that provider's key.
 - **Wait for local models** is how long one may take (up to 290 s). "is typing…" stays up meanwhile.
 - If it isn't running, the log says so and that reply is skipped.
@@ -173,6 +180,7 @@ server/
   bot.ts       auto-reply engine: triggers, cooldowns, prompt building, drafts
   providers.ts every AI provider: one entry each
   ai.ts        talks to them
+  thinking.ts  cuts a model's thinking out of its answer
   split.ts     one answer → several messages and edits
   media.ts     pictures, GIFs, videos, voice messages → text; cache and limits
   ffmpeg.ts    optional: frames and sound out of videos and GIFs

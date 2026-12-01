@@ -567,6 +567,39 @@ optional "scan this address".
   displays) count as localhost, no plain-http opt-in needed (tester case,
   1.22).
 
+### 1.24 Task 08 built: how A–C work — 2026-12-01
+- **A. Thinking** (`thinking.ts`). `complete` in `ai.ts` cuts it out, so nothing can read a model's text before that.
+  Besides the tags in the task: `<thought>` (Gemini), `[THINK]` (Magistral), gpt-oss's channels, Gemma's, and
+  prefixed ones like `<seed:think>`. If in doubt it's thinking: a message that says `<think>` itself loses what follows.
+  - Everything goes through `Engine.complete`: replies, captions, notes, Test it. Content parts that aren't of type
+    "text" (Mistral's thinking) are no text either.
+  - "Show thinking in the log" puts it into the panel's log entry only: not the console, the debug echo, runs or drafts.
+  - "Test it" now gets as many tokens as a reply (it had 100), and says so if nothing but thinking came back.
+- **B. Reasoning.** Set per model, also for the vision model and the notes model (same key, so a model has one setting).
+  - Max = the provider's top level above high, so `xhigh` where there's no `max`. Off = what the provider has for it.
+    On Silk, Perplexity's GLM models and Claude Sonnet 5.5 (`between_tools`) that's the least thinking, not a hard off.
+  - Set above Off: the thinking budget (default 4000) is added to the token limit, for every provider. Only Claude 4.5
+    and older also get it as a number; they have Off and High.
+  - Rejected = a 400/404/422 that talks about reasoning/thinking/effort, and the same request without it works.
+  - Waiting for the model counts as typing time, for every model and only for the first message of a generation.
+    Drafts sent by hand type as before. A model slower than its typing sends right away.
+  - Reasoning tokens are counted per day with the media usage (`usage.json`, 7 days).
+- **Checked on 2026-12-01 in the official docs. No provider was tried with a real key.**
+  - Anthropic (effort, thinking troubleshooting table), OpenAI (reasoning guide, model pages), Silk (docs/reasoning),
+    OpenRouter (reasoning tokens; levels per model come from its live model list), Groq, Together, Fireworks (API
+    reference), DeepSeek, Mistral, xAI, Gemini (OpenAI compatibility), Cerebras, DeepInfra, Perplexity, Ollama,
+    llama.cpp (server README), KoboldCpp (its API spec), vLLM, text-generation-webui (its source), LocalAI.
+  - Models are matched by name. One that isn't in the docs gets only Default, newer ones need a line in `providers.ts`.
+  - **No documented control on the API used here:** LM Studio (only its native and Responses APIs have one), Jan, both
+    custom slots. Nor OpenAI's o-series (no levels per model in the docs), its Pro and Codex models (not on Chat
+    Completions), Gemini 3.x models outside Google's table, Mistral's `-latest` names.
+  - KoboldCpp documents `reasoning_effort` but no way to turn thinking off, so it has no Off.
+  - Perplexity, llama.cpp and LocalAI take any level, but each model only some. All are offered; a rejected one is retried
+    without. gpt-5-mini and -nano have no list of their own, they get gpt-5's.
+- **C. Own addresses.** `os.networkInterfaces()` is read on every check. An address saved while it was this PC's stays in
+  config.json when the VPN is off, but nothing is sent there until it's back or the opt-in is ticked. So addresses that
+  need the opt-in aren't dropped on load anymore (supersedes that part of 1.22): they're blocked when used.
+
 ---
 
 ## 2. Under Consideration
@@ -707,6 +740,10 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-01 (night, 2)**: Task 08 built (1.24): thinking is cut out of everything a model writes, reasoning level per
+  model with Off where there is one, thinking budget, this PC's own addresses count as localhost. Tested against the mock
+  and in headless Chrome only: no real keys, no real reasoning model, no real VPN.
 
 - **2026-12-01 (evening)**: Task 07 built (LAN/VPN servers). Task 08 written
   (1.23: reasoning dropdown, thinking-leak fix, own-PC addresses).
