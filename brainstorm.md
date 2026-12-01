@@ -491,6 +491,10 @@ API-key provider, not just Anthropic + Silk.** `prompts/05_providers.md`.
   there. Still not built. Added instead: **go quiet until I take over**
   (the account goes silent in that channel, like someone AFK) as an
   alternative to deflecting, with the alert on the first question.
+  - Update (same day): "go quiet" mode **removed** from Task 06 (Super):
+    the existing "pause when one person asks N×" slider set to 1× already
+    does it. Super asked a third time for a "deny" toggle (relabelling the
+    slider to "Deny when…", with a warning); still not built, same reason.
 
 ---
 
