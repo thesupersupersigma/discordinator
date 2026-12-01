@@ -1,7 +1,8 @@
 // Model providers. Both get the same shape: one system prompt + one user message (the chat transcript),
 // which sidesteps Anthropic's strict user/assistant alternation rule.
 
-import type { ProviderId, ProviderInfo } from "../shared/types.ts";
+import type { Config, ProviderId, ProviderInfo } from "../shared/types.ts";
+import { LOOKS_VISION } from "../shared/models.ts";
 
 export type { ProviderId };
 
@@ -13,6 +14,14 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
 const ANTHROPIC = "https://api.anthropic.com/v1";
 const SILK = "https://api.silkcompute.com"; // OpenAI-compatible; /v1 prefix also works
 
+/** Does the selected model get the pictures themselves? */
+export const seesPictures = (c: Config) => c.visionCapable[`${c.provider}:${c.model}`] ?? LOOKS_VISION.test(c.model);
+
+export interface Picture {
+  mime: string;
+  data: Buffer;
+}
+
 export interface CompleteOpts {
   provider: ProviderId;
   apiKey: string;
@@ -20,6 +29,7 @@ export interface CompleteOpts {
   maxTokens: number;
   system: string;
   user: string;
+  pictures?: Picture[]; // the text calls them "picture 1", "picture 2", …
   signal?: AbortSignal;
 }
 
@@ -46,6 +56,10 @@ export async function listModels(provider: ProviderId, apiKey: string): Promise<
 }
 
 export async function complete(o: CompleteOpts): Promise<string> {
+  const pictures = (o.pictures ?? []).map((p) => ({ mime: p.mime, base64: p.data.toString("base64") }));
+  /** Plain text, or every picture with its number in front of it. */
+  const content = (block: (p: { mime: string; base64: string }) => object) =>
+    pictures.length ? [...pictures.flatMap((p, i) => [{ type: "text", text: `Picture ${i + 1}:` }, block(p)]), { type: "text", text: o.user }] : o.user;
   if (!o.apiKey) throw new Error(`No ${PROVIDERS[o.provider].label} API key set`);
   if (o.provider === "anthropic") {
     const res = await fetch(`${ANTHROPIC}/messages`, {
@@ -56,7 +70,7 @@ export async function complete(o: CompleteOpts): Promise<string> {
         model: o.model,
         max_tokens: o.maxTokens,
         system: o.system,
-        messages: [{ role: "user", content: o.user }],
+        messages: [{ role: "user", content: content((p) => ({ type: "image", source: { type: "base64", media_type: p.mime, data: p.base64 } })) }],
       }),
     });
     if (!res.ok) throw new Error(`Anthropic → ${res.status}: ${await readError(res)}`);
@@ -73,7 +87,7 @@ export async function complete(o: CompleteOpts): Promise<string> {
       max_tokens: o.maxTokens,
       messages: [
         { role: "system", content: o.system },
-        { role: "user", content: o.user },
+        { role: "user", content: content((p) => ({ type: "image_url", image_url: { url: `data:${p.mime};base64,${p.base64}` } })) },
       ],
     }),
   });

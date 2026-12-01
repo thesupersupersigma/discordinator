@@ -50,6 +50,7 @@ const history: any[] = [
   { id: "2", channel_id: GENERAL, author: ME, content: "yo", type: 0 },
   { id: "1", channel_id: GENERAL, author: USERS.bob, content: "anyone here", type: 0 },
 ];
+G.__history = history; // tests start over by emptying it
 let nextId = 10;
 const j = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
