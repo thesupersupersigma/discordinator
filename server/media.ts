@@ -1,12 +1,16 @@
 // Media understanding: turns pictures, GIFs, videos, voice messages and stickers into a short text the model can read.
 // Results (text only, never the media itself) are cached under data/media-cache/, so each item is processed once.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config, MediaUsage } from "../shared/types.ts";
+import { readError } from "./ai.ts";
+import { sttKeyFor, sttReady } from "./config.ts";
 import { minorSignal } from "./detectors.ts";
 import type { DMessage } from "./discord.ts";
+import { fileType, probe, wav, type FileType } from "./ffmpeg.ts";
 
 const DIR = process.env.DMCP_MEDIA || fileURLToPath(new URL("../data/media-cache/", import.meta.url)); // the mock points this at a temp folder
 const TMP = join(DIR, "tmp");
@@ -101,6 +105,18 @@ export async function download(urls: string[], maxBytes: number): Promise<Buffer
   throw error;
 }
 
+/** ffmpeg needs a file it can seek in; it's gone again when `use` is done. */
+async function withFile<T>(data: Buffer, type: FileType, use: (file: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(TMP, "x-"));
+  try {
+    const file = join(dir, `${randomUUID()}.${type.ext}`);
+    await writeFile(file, data);
+    return await use(file);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 // ---------- the pipeline ----------
 /** What became of an item; `text` null = not understood, the model sees the plain fallback. */
 export interface Result {
@@ -173,9 +189,10 @@ export class Media {
     this.write("usage.json", this.usage);
   }
 
-  /** Turned on, and didn't just fail. */
+  /** Turned on, set up, and didn't just fail. */
   canTry(item: MediaItem) {
-    return this.on(item.kind) && (this.failed.get(item.key) ?? 0) < Date.now();
+    const ready = item.kind !== "voice" && item.kind !== "audio" || sttReady(this.getCfg());
+    return this.on(item.kind) && ready && (this.failed.get(item.key) ?? 0) < Date.now();
   }
 
   /** Processes an item once, however many callers ask. Never throws. `done` runs for the call that started it. */
@@ -201,11 +218,55 @@ export class Media {
   }
 
   /** keep = false: incomplete, so it isn't cached on disk. Fills in the rest of `r` on the way. */
-  private async process(item: MediaItem, _r: Result): Promise<{ text: string; keep: boolean }> {
+  private async process(item: MediaItem, r: Result): Promise<{ text: string; keep: boolean }> {
     const cfg = this.getCfg();
     if (item.size > this.maxBytes()) throw new Skip(`it's bigger than ${cfg.mediaMaxMB} MB`);
-    if ((item.sec ?? 0) > cfg.mediaMaxSec) throw new Skip(`it's longer than ${clock(cfg.mediaMaxSec)}`);
+    this.checkLength(item.sec);
+    if (item.kind === "voice" || item.kind === "audio") return this.listen(item, r);
     throw new Skip(`nothing to read a ${item.kind} with`);
+  }
+
+  private async listen(item: MediaItem, r: Result) {
+    const data = await download(item.urls, this.maxBytes());
+    r.bytes = data.length;
+    const type = fileType(data);
+    if (!type) throw new Skip("it's not a known audio format");
+    // shortcut: without ffmpeg the length is whatever the sender says (only the size limit holds), read it from the file if that gets abused
+    if (this.ffmpeg) r.sec = (await withFile(data, type, (f) => probe(f, type))).sec ?? r.sec;
+    this.checkLength(r.sec);
+    const said = await this.transcribe(data, type, r);
+    const name = item.kind === "voice" ? "voice message" : "audio";
+    return { text: `[${name}${r.sec ? ` ${clock(r.sec)}` : ""}: ${said ? `"${said}"` : "no speech"}]`, keep: true };
+  }
+
+  private checkLength(sec: number | null) {
+    const max = this.getCfg().mediaMaxSec;
+    if ((sec ?? 0) > max) throw new Skip(`it's longer than ${clock(max)}`);
+  }
+
+  /** OpenAI-style /audio/transcriptions. Sent as it is; converted only if the server won't take it. */
+  private async transcribe(data: Buffer, type: FileType, r: Result): Promise<string> {
+    const cfg = this.getCfg();
+    const key = sttKeyFor(cfg);
+    r.provider = `${new URL(cfg.sttUrl).host}:${cfg.sttModel}`;
+    const post = (body: Buffer, t: Pick<FileType, "ext" | "mime">) => {
+      const form = new FormData();
+      form.set("file", new Blob([new Uint8Array(body)], { type: t.mime }), `audio.${t.ext}`);
+      form.set("model", cfg.sttModel);
+      form.set("response_format", "json");
+      return fetch(`${cfg.sttUrl}/audio/transcriptions`, { method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(60_000), headers: key ? { Authorization: `Bearer ${key}` } : {} });
+    };
+    let res = await post(data, type);
+    if ((res.status === 400 || res.status === 415) && this.ffmpeg && type.ext !== "wav") {
+      const plainer = await withFile(data, type, (f) => wav(f, type, cfg.mediaMaxSec));
+      if (plainer) res = await post(plainer, { ext: "wav", mime: "audio/wav" });
+    }
+    if (!res.ok) {
+      const why = await readError(res);
+      throw new Error(`speech-to-text → ${res.status}: ${(key ? why.replaceAll(key, "•••") : why).slice(0, 300)}`);
+    }
+    this.count("sttSec", Math.round(r.sec ?? 0));
+    return plain(((await res.json()) as { text?: string }).text ?? "");
   }
 
   private maxBytes() {

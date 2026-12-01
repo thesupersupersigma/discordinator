@@ -23,7 +23,7 @@ export interface CompleteOpts {
   signal?: AbortSignal;
 }
 
-async function readError(res: Response): Promise<string> {
+export async function readError(res: Response): Promise<string> {
   const text = await res.text();
   try {
     const j = JSON.parse(text) as { error?: { message?: string } | string; message?: string };

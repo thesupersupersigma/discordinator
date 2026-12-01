@@ -307,9 +307,30 @@ export class Engine {
     signal.throwIfAborted();
   }
 
+  /** A voice message that comes in is transcribed right away, before anything else looks at it. */
+  private async hear(w: WatchedChannel, m: DMessage) {
+    if (!(this.running || this.runs.active) || this.blocked(w.id) || this.userKilled(m.author.id)) return;
+    if (!m.guild_id && this.runs.active && !this.getCfg().dmsInRuns) return;
+    await this.patiently(itemsOf(m).filter((i) => i.kind === "voice" && this.media.canTry(i) && !this.media.peek(i)).map((i) => this.understand(w, m, i, false)));
+  }
+
+  /** When a message came in (0 = unknown). */
+  private arrived(m: DMessage) {
+    return this.receivedAt.get(m) ?? (Date.parse(m.timestamp ?? "") || 0);
+  }
+
+  /** The earliest moment someone could have listened to these messages' voice messages. */
+  private heardAt(messages: DMessage[]) {
+    const cfg = this.getCfg();
+    if (!cfg.media || !cfg.mediaVoice || !cfg.listenDelay) return 0;
+    // capped: the length is whatever the sender's client says
+    const ends = messages.flatMap((m) => itemsOf(m).filter((i) => i.kind === "voice").map((i) => this.arrived(m) + Math.min(i.sec ?? 0, cfg.mediaMaxSec) * 1000));
+    return Math.max(0, ...ends);
+  }
+
   /** Gateway MESSAGE_CREATE handler. */
   async onMessage(m: DMessage) {
-    const cfg = this.getCfg();
+    let cfg = this.getCfg();
     const dc = this.getDc();
     const w = this.watched(m.channel_id);
     if (!w || !dc?.user) return;
@@ -330,9 +351,16 @@ export class Engine {
     this.people.delete(m.author.id);
     this.people.set(m.author.id, { id: m.author.id, name: displayName(m.author) });
     if (this.people.size > 25) this.people.delete(this.people.keys().next().value!);
-    this.receivedAt.set(m, Date.now());
+    const at = Date.now();
+    this.receivedAt.set(m, at);
+    if (itemsOf(m).some((i) => i.kind === "voice")) {
+      await this.hear(w, m);
+      cfg = this.getCfg(); // may have changed meanwhile
+      if (!this.watched(w.id) || this.getDc() !== dc) return;
+    }
     const minor = minorSignal(this.text(m));
     this.runs.event("message_in", w.id, {
+      t: at,
       messageId: m.id,
       authorId: m.author.id,
       names: allNames(m.author, m.member),
@@ -398,17 +426,20 @@ export class Engine {
 
   /** Wait until the channel may be sent to again; ⚡ and ■ cut it short. */
   private async cooldown(channelId: string) {
-    for (let left; (left = this.cooldownLeft(channelId)) > 0; ) {
-      const woken = await new Promise<boolean>((done) => {
-        const timer = setTimeout(() => done(false), left);
-        this.waiting.set(channelId, () => {
-          clearTimeout(timer);
-          done(true);
-        });
+    for (let left; (left = this.cooldownLeft(channelId)) > 0; ) if (await this.wait(channelId, left)) return;
+  }
+
+  /** Resolves to true if it was cut short. */
+  private async wait(channelId: string, ms: number) {
+    const woken = await new Promise<boolean>((done) => {
+      const timer = setTimeout(() => done(false), ms);
+      this.waiting.set(channelId, () => {
+        clearTimeout(timer);
+        done(true);
       });
-      this.waiting.delete(channelId);
-      if (woken) return;
-    }
+    });
+    this.waiting.delete(channelId);
+    return woken;
   }
 
   /** One worker per channel: do `first` (if any), then keep answering whoever queued up meanwhile. */
@@ -572,6 +603,11 @@ export class Engine {
           continue;
         }
         if (sends++ > 0 && !cfg.typingSim) await sleep(this.batchGapMs()); // fake typing is already a gap
+        const listening = this.heardAt(from.flatMap(answering)) - Date.now();
+        if (listening > 0 && !signal.aborted) {
+          this.log("info", `listening to the voice message first: the reply goes out in ${Math.ceil(listening / 1000)}s (⚡ sends it now)`);
+          await this.wait(w.id, listening);
+        }
         const stopped = () => signal.aborted || (!!triggers && !this.mayAutoReply(w));
         const maySend = () => !stopped() && !killed();
         try {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Config, LogEntry } from "../shared/types.ts";
 
 process.env.DMCP_DATA = mkdtempSync(join(tmpdir(), "dmcp-test-runs-")); // before server/runs.ts loads
+process.env.DMCP_MEDIA = mkdtempSync(join(tmpdir(), "dmcp-test-media-"));
 
 export const { DEFAULTS } = await import("../server/config.ts");
 export const { DiscordClient } = await import("../server/discord.ts");
@@ -30,7 +31,7 @@ await client.login();
 client.on("message", (m) => void engine.onMessage(m));
 await new Promise<void>((r) => client.on("status", (s) => s === "ready" && r()));
 
-export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; promptCount: number; lastPrompt: any };
+export const mock = async () => (await (await fetch("http://127.0.0.1:7999/")).json()) as { sent: any[]; promptCount: number; lastPrompt: any; stt: any[]; captions: any[]; downloads: string[] };
 export const fire = async (from: string, text: string, how = "mention=1") =>
   ((await (await fetch(`http://127.0.0.1:7999/fire?from=${from}&text=${encodeURIComponent(text)}&${how}`)).json()) as { fired: string }).fired;
 export const ref = (s: any) => s.message_reference?.message_id;
@@ -46,7 +47,7 @@ export async function test(name: string, patch: Partial<Config>, fn: (t: { sent:
   cfg = { ...DEFAULTS, anthropicKey: "k", sendMode: "auto", cooldownSec: 0, typingSim: false, watched, ...patch };
   logs = [];
   process.env.MOCK_DELAY_MS = "150";
-  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_429"]) delete process.env[k];
+  for (const k of ["MOCK_BAD", "MOCK_BAD_FORMAT", "MOCK_TEXT", "MOCK_429", "MOCK_STT", "MOCK_STT_FAIL", "MOCK_CAPTION", "MOCK_VISION_FAIL"]) delete process.env[k];
   runs = new RunLog((text) => assert.fail(text));
   engine = new Engine(() => cfg, () => client, (ev, d) => { if (ev === "log") logs.push(d as LogEntry); }, runs, (c) => { cfg = c; });
   engine.batchGapMs = () => 60;

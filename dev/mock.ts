@@ -5,12 +5,16 @@
 //   curl "localhost:7999/fire?from=bob&text=yo&mention=1"   → inject a message (mention=1 pings you,
 //                                                             reply=1 makes it a reply to your message,
 //                                                             channel=general|memes|dm, nick=server nickname)
+//                                                             media: voice=12 (seconds) | image=1 | gif=1 | video=1 |
+//                                                             sticker=1, with size=, expired=1, late=1 (embed comes later)
 //   curl localhost:7999/               → JSON: everything the app sent to Discord + the last model prompt
 //
 // MOCK_BAD=1 → the model's first answer contains a slur (filter retry test); MOCK_BAD=2 → always does.
 // MOCK_BAD_FORMAT=1 → when several people are waiting, ignore the <reply> block format (fallback test).
 // API key "bad-key" → the provider's /models answers 401.
 // MOCK_TEXT="hey" → the model always answers that. MOCK_429=1 → Discord rate limits every send.
+// MOCK_STT="text" / MOCK_CAPTION="text" → what the fake speech-to-text / vision model answer; MOCK_STT_FAIL=500 and
+// MOCK_VISION_FAIL=500 → they fail with that status. Tests put real files in globalThis.__files (path → Buffer).
 // MOCK_DELAY_MS=3000 → model takes that long to answer (concurrency tests).
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -19,6 +23,7 @@ import { join } from "node:path";
 // Never touch the owner's real config.json or data/ (this runs before server/config.ts loads).
 process.env.DMCP_CONFIG ??= join(tmpdir(), "dmcp-mock-config.json");
 process.env.DMCP_DATA ??= join(tmpdir(), "dmcp-mock-runs");
+process.env.DMCP_MEDIA ??= join(tmpdir(), "dmcp-mock-media");
 
 const realFetch = globalThis.fetch;
 const G = globalThis as any;
@@ -33,6 +38,13 @@ const GENERAL = "700000000000000001";
 const CHANNELS: Record<string, string> = { general: GENERAL, memes: "700000000000000002", dm: "600000000000000001" };
 const sent: any[] = [];
 const prompts: any[] = [];
+const stt: any[] = []; // speech-to-text requests
+const captions: any[] = []; // requests to the vision model
+const downloads: string[] = [];
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const OGG = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(200)]);
+const CDN = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net|images-ext-1\.discordapp\.net)\//;
+G.__files = {};
 let modelFetches = 0;
 const history: any[] = [
   { id: "2", channel_id: GENERAL, author: ME, content: "yo", type: 0 },
@@ -72,10 +84,31 @@ globalThis.fetch = (async (input: any, init?: any) => {
     return j({ message: "unmocked " + p }, 404);
   }
 
+  if (CDN.test(url)) {
+    downloads.push(url);
+    const path = new URL(url).pathname;
+    if (path.includes("expired")) return new Response("This content is no longer available.", { status: 404 });
+    return new Response(new Uint8Array(G.__files[path] ?? (path.includes("voice") ? OGG : PNG)));
+  }
+  if (url.endsWith("/audio/transcriptions")) {
+    const file = init.body.get("file") as File;
+    stt.push({ url, auth: init.headers.Authorization ?? null, model: init.body.get("model"), name: file.name, type: file.type, size: file.size });
+    if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS));
+    if (process.env.MOCK_STT_FAIL) return j({ error: { message: `no good: ${init.headers.Authorization}` } }, Number(process.env.MOCK_STT_FAIL));
+    return j({ text: process.env.MOCK_STT ?? "bro im outside where r u" });
+  }
+
   const isAnthropic = url.startsWith("https://api.anthropic.com/v1/messages");
   const isSilk = url.startsWith("https://api.silkcompute.com/chat/completions");
   if (isAnthropic || isSilk) {
     const body = JSON.parse(init.body);
+    const pictures = /"type":"image(?:_url)?"/.test(init.body);
+    if (pictures && process.env.MOCK_VISION_FAIL) return j({ error: { message: "can't read that" } }, Number(process.env.MOCK_VISION_FAIL));
+    if (pictures && /caption/i.test(JSON.stringify([body.system, body.messages[0]]).slice(0, 400))) {
+      captions.push(body);
+      const text = process.env.MOCK_CAPTION ?? "a cat staring at a laptop";
+      return isAnthropic ? j({ content: [{ type: "text", text }] }) : j({ choices: [{ message: { content: text } }] });
+    }
     prompts.push(body);
     const c = (G.__calls = (G.__calls ?? 0) + 1);
     if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS));
@@ -91,7 +124,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (isModels) modelFetches++;
   if (isModels && JSON.stringify(init?.headers ?? {}).includes("bad-key")) return j({ error: { message: "invalid x-api-key" } }, 401);
   if (url.startsWith("https://api.anthropic.com/v1/models")) return j({ data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }, { id: "claude-opus-5-5" }] });
-  if (url.startsWith("https://api.silkcompute.com/models")) return j({ data: [{ id: "deepseek-v4.1-flash-1017-uncensored" }, { id: "qwen3.5-72b" }] });
+  if (url.startsWith("https://api.silkcompute.com/models")) return j({ data: [{ id: "deepseek-v4.1-flash-1017-uncensored" }, { id: "qwen3.5-72b" }, { id: "qwen3-vl-30b" }, { id: "whisper-large-v3" }] });
   return realFetch(input, init);
 }) as typeof fetch;
 
@@ -119,6 +152,27 @@ class FakeWS extends EventTarget {
 }
 G.WebSocket = FakeWS;
 
+/** Attachments, embeds and stickers shaped like Discord's. */
+function mediaOf(q: URLSearchParams, id: string) {
+  const name = q.get("expired") ? "expired" : "x";
+  const file = (filename: string, content_type: string, more: object) => {
+    const path = `attachments/1/${id}/${name}-${filename}`;
+    return { id: `5${id}`, filename, content_type, size: Number(q.get("size") ?? 1000), url: `https://cdn.discordapp.com/${path}?ex=1`, proxy_url: `https://media.discordapp.net/${path}?ex=1`, ...more };
+  };
+  const ext = "https://images-ext-1.discordapp.net/external";
+  return {
+    flags: q.get("voice") ? 1 << 13 : 0,
+    timestamp: new Date().toISOString(),
+    attachments: [
+      ...(q.get("voice") ? [file("voice-message.ogg", "audio/ogg", { duration_secs: Number(q.get("voice")), waveform: "AAAA" })] : []),
+      ...(q.get("image") ? [file("meme.png", "image/png", { width: 3136, height: 1000 })] : []),
+      ...(q.get("video") ? [file("clip.mp4", "video/mp4", { width: 640, height: 480 })] : []),
+    ],
+    embeds: q.get("gif") ? [{ type: "gifv", url: `https://tenor.com/view/scream-${id}`, thumbnail: { url: "https://media.tenor.com/a.png", proxy_url: `${ext}/${name}/a.png`, width: 400, height: 300 }, video: { url: "https://media.tenor.com/a.mp4", proxy_url: `${ext}/${name}/a.mp4` } }] : [],
+    ...(q.get("sticker") ? { sticker_items: [{ id: `6${id}`, name: "wave", format_type: Number(q.get("sticker")) }] } : {}),
+  };
+}
+
 let seq = 2;
 createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
@@ -128,8 +182,9 @@ createServer((req, res) => {
     const reply = u.searchParams.get("reply") === "1";
     const channel = u.searchParams.get("channel") ?? "general";
     const myLast = history.find((m) => m.author.id === ME.id && m.channel_id === (CHANNELS[channel] ?? GENERAL));
+    const id = String(nextId++);
     const msg = {
-      id: String(nextId++),
+      id,
       channel_id: CHANNELS[channel] ?? GENERAL,
       ...(channel === "dm" ? {} : { guild_id: GUILD, member: { nick: u.searchParams.get("nick") } }),
       author,
@@ -137,12 +192,17 @@ createServer((req, res) => {
       mentions: mention ? [ME] : [],
       type: reply ? 19 : 0,
       ...(reply && myLast ? { referenced_message: myLast, message_reference: { message_id: myLast.id } } : {}),
+      ...mediaOf(u.searchParams, id),
     };
+    const late = u.searchParams.get("late") ? msg.embeds : null;
+    if (late) msg.embeds = [];
     history.unshift(msg);
-    G.__ws?.push({ op: 0, t: "MESSAGE_CREATE", s: ++seq, d: msg });
+    // a copy, like on the wire: what the app does to it can't change the history
+    G.__ws?.push({ op: 0, t: "MESSAGE_CREATE", s: ++seq, d: structuredClone(msg) });
+    if (late) setTimeout(() => (msg.embeds = late), 600);
     res.end(JSON.stringify({ fired: msg.id }));
     return;
   }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches }, null, 2));
+  res.end(JSON.stringify({ sent, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads }, null, 2));
 }).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord/Anthropic/Silk are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));
