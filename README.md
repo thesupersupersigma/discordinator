@@ -1,10 +1,13 @@
 # discordinator
 
+## Original idea goes to `.exophs` on discord
+
 A localhost control panel that lets an AI model reply in Discord as you: Claude, any of the big API providers, or a model running on your own PC. Paste your token, click the channels you want it to watch, pick a brain, hit play.
 
 Everything is TypeScript: a zero-dependency Node server (`server/`) plus a React + Motion panel (`web/`).
 
 > ⚠️ Automating a user account (a "self-bot") breaks Discord's Terms of Service and can get the account banned. Use an alt if you care about your main.
+> this happened to someone already, they got a warning
 
 ---
 
