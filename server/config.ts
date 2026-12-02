@@ -54,6 +54,11 @@ export const DEFAULTS: Config = {
   pressPeople: 2,
   pressWindowMin: 10,
   detectMinors: true,
+  stopMinors: true,
+  minorBlockedWords: "",
+  screen: false,
+  screenProvider: "anthropic",
+  screenModel: "claude-haiku-5-5",
   dmsInRuns: true,
   killAll: false,
   killedUsers: [],
@@ -142,7 +147,7 @@ export function loadConfig(): Config {
   const tidy = (v: string) => cleanUrl(v, { [optInHost(v) ?? ""]: true });
   cfg.providerUrls = pick(cfg.providerUrls, (id, v) => PROVIDERS[id].group !== "cloud" && tidy(v) === v);
   cfg.providerLabels = pick(cfg.providerLabels, (id) => PROVIDERS[id].group === "custom");
-  for (const k of ["provider", "visionProvider", "memProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
+  for (const k of ["provider", "visionProvider", "memProvider", "screenProvider"] as const) if (!isProvider(cfg[k]) || PROVIDERS[cfg[k]].sttOnly) cfg[k] = DEFAULTS[k];
   if (!isProvider(cfg.sttProvider) || !PROVIDERS[cfg.sttProvider].stt) cfg.sttProvider = DEFAULTS.sttProvider;
   env = { discordToken: process.env.DISCORD_TOKEN, keys: envKeys(cfg.sttProvider) };
   return { ...cfg, discordToken: env.discordToken || cfg.discordToken, providerKeys: { ...cfg.providerKeys, ...env.keys } };
@@ -231,6 +236,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "provider":
       case "visionProvider":
       case "memProvider":
+      case "screenProvider":
         if (isProvider(v) && !PROVIDERS[v].sttOnly) next[k] = v;
         break;
       case "sttProvider":
@@ -243,6 +249,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "systemPrompt":
       case "aiTag":
       case "blockedWords":
+      case "minorBlockedWords":
       case "suspicionKeywords":
         if (typeof v === "string") next[k] = v;
         break;
@@ -305,6 +312,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
       case "sttModel":
       case "memModel":
+      case "screenModel":
       case "visionModel":
         if (typeof v === "string") next[k] = v.trim();
         break;
@@ -346,6 +354,8 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "wipeNotes":
       case "alertFirst":
       case "detectMinors":
+      case "stopMinors":
+      case "screen":
       case "dmsInRuns":
       case "splitMessages":
       case "autoSplit":
@@ -375,6 +385,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
   if (next.provider !== cfg.provider && patch.model === undefined) next.model = PROVIDERS[next.provider].model ?? "";
   if (next.visionProvider !== cfg.visionProvider && patch.visionModel === undefined) next.visionModel = PROVIDERS[next.visionProvider].model ?? "";
   if (next.memProvider !== cfg.memProvider && patch.memModel === undefined) next.memModel = PROVIDERS[next.memProvider].model ?? "";
+  if (next.screenProvider !== cfg.screenProvider && patch.screenModel === undefined) next.screenModel = PROVIDERS[next.screenProvider].model ?? "";
   if (next.sttProvider !== cfg.sttProvider && patch.sttModel === undefined) next.sttModel = PROVIDERS[next.sttProvider].sttModel ?? "";
   return next;
 }

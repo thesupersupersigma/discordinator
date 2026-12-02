@@ -122,6 +122,11 @@ export interface Config {
   pressPeople: number; // …or this many different people…
   pressWindowMin: number; // …within this many minutes
   detectMinors: boolean; // alert when someone says they're under 18
+  stopMinors: boolean; // put whoever says they're under 18 on the kill list
+  minorBlockedWords: string; // blocked only while someone who said they're under 18 is in the chat
+  screen: boolean; // a second model checks every reply before it goes out
+  screenProvider: ProviderId;
+  screenModel: string;
   dmsInRuns: boolean; // answer DMs while a run is active
   killAll: boolean; // global kill switch
   killedUsers: Person[]; // the AI never answers these people

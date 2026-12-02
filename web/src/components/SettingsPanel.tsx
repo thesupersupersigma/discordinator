@@ -29,6 +29,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   const [testing, setTesting] = useState(false);
   useEffect(() => setTag(c.aiTag), [c.aiTag]);
   useEffect(() => setBlocked(c.blockedWords), [c.blockedWords]);
+  const [minorBlocked, setMinorBlocked] = useState(c.minorBlockedWords);
+  useEffect(() => setMinorBlocked(c.minorBlockedWords), [c.minorBlockedWords]);
   const [keywords, setKeywords] = useState(c.suspicionKeywords);
   useEffect(() => setKeywords(c.suspicionKeywords), [c.suspicionKeywords]);
 
@@ -101,6 +103,17 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         <Field label="Extra blocked words" hint={<>One per line or comma-separated. Any AI reply containing one gets retried, then dropped. They match whole words (leetspeak too): <code>ass</code> doesn't catch “class”. Write <code>*ass*</code> to match it anywhere.</>}>
           <textarea rows={2} value={blocked} placeholder="(none)" onChange={(e) => setBlocked(e.target.value)} onBlur={() => blocked !== c.blockedWords && set({ blockedWords: blocked })} />
         </Field>
+        <Field label="Blocked only around someone under 18" hint="Same rules, but only while someone in the chat has said they're under 18. The model is also told: nothing sexual, romantic or flirty.">
+          <textarea rows={2} value={minorBlocked} placeholder="(none)" onChange={(e) => setMinorBlocked(e.target.value)} onBlur={() => minorBlocked !== c.minorBlockedWords && set({ minorBlockedWords: minorBlocked })} />
+        </Field>
+        <Switch checked={c.screen} onChange={(v) => set({ screen: v })} label="Screen every reply with a second model" hint="Each reply is checked first and only sent on a clear OK. Costs one more call per reply and adds a wait. A blocked reply is retried once, then dropped." />
+        {c.screen && (
+          <>
+            <ProviderPicker state={state} label="Screened by" value={c.screenProvider} onPick={(v) => set({ screenProvider: v })} />
+            {c.screenProvider !== c.provider && <ProviderSetup state={state} id={c.screenProvider} set={set} />}
+            <ModelPicker key={`screen ${c.screenProvider} ${state.providers[c.screenProvider].url} ${keyRev}`} of={c.screenProvider} value={c.screenModel} ready={state.providers[c.screenProvider].ready} onPick={(m) => set({ screenModel: m })} />
+          </>
+        )}
       </Card>
 
       <MediaCard state={state} set={set} keyRev={keyRev} />
@@ -108,7 +121,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
       <MemoryCard state={state} onState={onState} set={set} keyRev={keyRev} />
 
       <Card title="Alerts" icon={<Siren size={18} />} delay={0.14}>
-        <Switch checked={c.detectMinors} onChange={(v) => set({ detectMinors: v })} label="Someone says they're under 18" hint="Alerts you, blocks nothing. Their age is never saved." />
+        <Switch checked={c.detectMinors} onChange={(v) => set({ detectMinors: v })} label="Someone says they're under 18" hint="Alerts you. Their age is never saved." />
+        <Switch checked={c.stopMinors} onChange={(v) => set({ stopMinors: v })} label="…and stop answering them" hint="Puts them on the kill list, also dropping a reply already being written. The alert has a button to keep answering them." />
         <Switch checked={c.dmsInRuns} onChange={(v) => set({ dmsInRuns: v })} label="Answer DMs during runs" hint="Off: the AI leaves DMs alone while a run is active, and alerts you." />
         <div className="hint">Always on: a reply to a possible crisis message waits in Drafts for you. Filter catches are alerted too while the filter is on.</div>
         <Switch checked={c.alertFirst} onChange={(v) => set({ alertFirst: v })} label="Alert me on the first question" hint="Banner, sound and notification when someone asks or says it's a bot. The channel isn't paused; the limits below still do that." />

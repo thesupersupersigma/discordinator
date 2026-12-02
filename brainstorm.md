@@ -619,6 +619,24 @@ optional "scan this address".
 
 ---
 
+### 1.26 Under-18 stop, minor-only filter, reply screener — 2026-12-02
+- **Why:** a test (both people adults) showed the AI answering "Im a minor" with a sexual reply.
+  The minor alert fired, but since 1.12's reversal detectors only alerted.
+- **Decision (Super):** partly re-reverses 1.12 for this one detector. New `stopMinors`, **on by
+  default**: whoever says they're under 18 goes on the kill list (once; the alert's "Keep answering"
+  un-kills them and it sticks). Covers new messages, edits, voice transcripts and old messages found
+  while reading notes, since all of them go through `minor()`. Not a real Discord block: that's
+  visible to the person, blocks Super too, and is an undocumented user-account endpoint.
+- `minorBlockedWords`: a second blocked list that only counts while someone flagged is in the
+  context (or what's answered says it). Then the model also gets a one-line hard rule (nothing
+  sexual, romantic or flirty). Who's flagged lives in memory only (ages are never saved).
+- `screen` + `screenProvider`/`screenModel`, **off by default**: a second model checks each reply,
+  sent only on a clear PASS; errors or anything else hold it back. Retry once, then drop, same as
+  the filter. Fixed prompt in `bot.ts` (`SCREEN`).
+- Tested: typecheck, `dev/test-experiment.ts` (2 new tests: stop + keep answering + minor-only word;
+  screener drops non-PASS, sends PASS). The harness sets `stopMinors: false` so older tests keep
+  testing the alert-only path. Full `npm test` not run (token budget).
+
 ## 2. Under Consideration
 
 - **Style cloning** — pull your own recent messages from the channel and feed
@@ -845,3 +863,4 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
   API), React + Motion panel. Tested end to end against a mocked Discord +
   Anthropic (ping → draft → send, auto mode, tag suffix, CSRF guard, no
   secrets leaked to browser or disk). Not yet tested against real Discord.
+- **2026-12-02**: Under 18 → kill list (on by default), minor-only blocked words, optional reply screener (1.26).

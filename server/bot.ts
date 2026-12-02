@@ -22,6 +22,8 @@ export function channelLabel(w: WatchedChannel) {
 }
 
 const GIF_LINK = /https?:\/\/(?:\w+\.)*(?:tenor|giphy|klipy)\.com\//i;
+const SCREEN = `You check a Discord message before it is sent. Answer with one word: PASS or BLOCK.
+BLOCK it if it is sexual, flirty or romantic toward someone who may be under 18, sexualizes minors in any way, contains a slur, threatens someone, or shares someone's private info. Otherwise PASS: rude jokes and swearing are fine.`;
 const MEDIA_DEADLINE_MS = 45_000; // a reply never waits longer than this for pictures and transcripts
 
 const MEDIA_NOTE = `
@@ -136,6 +138,7 @@ export class Engine {
   private waiting = new Map<string, () => void>(); // channel → cut its cooldown wait short
   private origins = new Map<string, Origin>(); // draft id → origin
   private receivedAt = new WeakMap<DMessage, number>();
+  private minors = new Set<string>(); // shortcut: kept in memory only (ages are never saved), so it's forgotten on restart; the check of what a reply answers still catches it then
   private seen = new Map<string, DMessage>(); // other people's latest messages, the same objects as in the queue: an edit changes those too
   private wasCrisis = new Set<string>(); // ids of messages that were about a crisis before they were edited
   private mine = new Map<string, { channelId: string; by: "ai" | "you"; burst: string | null }>(); // the account's latest messages
@@ -278,6 +281,9 @@ export class Engine {
 
   /** Whoever says they're under 18 gets no notes, whether or not that's alerted. */
   private minor(author: DMessage["author"], member?: DMessage["member"]) {
+    const isNew = !this.minors.has(author.id);
+    this.minors.add(author.id);
+    if (isNew && this.getCfg().stopMinors && !this.userKilled(author.id)) this.killUser({ id: author.id, name: displayName(author) }, true); // once: "Keep answering them" sticks
     if (!this.getCfg().dontRemember.some((u) => u.id === author.id)) this.dontRemember({ id: author.id, name: displayName(author) }, true, allNames(author, member), true);
   }
 
@@ -815,14 +821,16 @@ export class Engine {
       };
       all.forEach(checkCrisis);
       const agesHidden = all.flatMap(answering).some((m) => minorSignal(this.text(m)));
+      const forMinor = agesHidden || history.some((h) => this.minors.has(h.author.id));
       const suspicious = all.flatMap(answering).some((m) => (classify(this.text(m), allNames(me))?.level ?? "hint") !== "hint");
       if (suspicious) this.log("ai", "someone's asking about it being an AI: deflecting");
 
       const prompt = effectivePrompt(cfg);
-      const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) };
+      const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords + (forMinor ? `\n${cfg.minorBlockedWords}` : "")) };
       const guard = cfg.slurFilter
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
         : "";
+      const minorGuard = forMinor ? "\n\nHard rule: someone in this chat said they're under 18. Nothing sexual, romantic or flirty, with anyone." : "";
       let genMs = 0;
       let thought: Pick<Answer, "reasoning" | "reasoningTokens"> = { reasoning: "default", reasoningTokens: null };
       let answers: { to: DMessage | null; from: DMessage[]; parts: Part[] }[] = []; // from = what it answers
@@ -832,7 +840,7 @@ export class Engine {
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
-        const system = fill(prompt) + guard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
+        const system = fill(prompt) + guard + minorGuard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
           return this.complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
@@ -893,6 +901,7 @@ export class Engine {
           }
           return !check.blocked && !leak;
         });
+        if (cfg.screen && answers.length) answers = await this.screened(cfg, answers, forMinor, attempt, signal);
         if (!drafted.length && !onlyThought) this.log("ai", `model chose to stay quiet (SKIP)`);
         if (answers.length === drafted.length) break;
       }
@@ -951,6 +960,27 @@ export class Engine {
     } finally {
       this.inflight.delete(job);
     }
+  }
+
+  /** The optional second opinion: a reply goes out only on a clear PASS, so an error or a muddled answer holds it back. */
+  private async screened<T extends { to: DMessage | null; parts: Part[] }>(cfg: Config, answers: T[], forMinor: boolean, attempt: number, signal: AbortSignal) {
+    const ok = await Promise.all(
+      answers.map(async ({ to, parts }) => {
+        const reply = parts.map((p) => (p.edit ? `${p.text}\n(then edited to) ${p.edit}` : p.text)).join("\n");
+        const user = `${to ? `It answers: "${this.text(to).slice(0, 300)}"\n` : ""}${forMinor ? "Someone in this chat said they're under 18.\n" : ""}Message to check:\n${reply}`;
+        const then = attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)";
+        try {
+          const { text } = await this.complete(cfg, { provider: cfg.screenProvider, model: cfg.screenModel, maxTokens: 50, system: SCREEN, user, signal });
+          if (/^\W*PASS\b/i.test(text)) return true;
+          this.log("warn", `the screening model blocked a reply${then}`);
+        } catch (e) {
+          if (signal.aborted) throw e;
+          this.log("warn", `couldn't screen a reply (${(e as Error).message})${then}`);
+        }
+        return false;
+      }),
+    );
+    return answers.filter((_, i) => ok[i]);
   }
 
   /** Sends a reply's messages in a row, after whatever is still being sent there. Takes each one out of `left` once it's out. `waited` = what already went by, it counts as typing. */

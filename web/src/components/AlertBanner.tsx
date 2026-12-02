@@ -59,6 +59,11 @@ export function AlertBanner({ state, onState }: { state: AppState; onState: (s: 
                       <ShieldOff size={15} /> Never answer {user.name}
                     </Button>
                   )}
+                  {user && killed && a.kind === "minor" && (
+                    <Button onClick={act(async () => onState(await api.kill("user", false, user)))}>
+                      <Play size={15} /> Keep answering {user.name}
+                    </Button>
+                  )}
                 </div>
               </div>
               {a.kind === "pressing" && (

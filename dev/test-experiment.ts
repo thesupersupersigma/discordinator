@@ -497,6 +497,30 @@ await test("minor: alerts with the user but blocks nothing, and the age never re
   assert.equal((await t.sent()).length, 1);
 });
 
+await test("minor: stop on detect kill-lists them, the alert's button lets them back, only then the minor-only words count", { stopMinors: true, minorBlockedWords: "cutie" }, async (t) => {
+  process.env.MOCK_TEXT = "hey cutie";
+  await fire("bob", "im 14 btw");
+  await sleep(400);
+  assert.deepEqual([(await t.sent()).length, cfg.killedUsers], [0, [BOB]]);
+  engine.killUser(BOB, false); // "Keep answering Bob"
+  await fire("bob", "hello?");
+  await sleep(400);
+  assert.equal((await t.sent()).length, 0, "the minor-only word blocks it now");
+  assert.deepEqual(cfg.killedUsers, [], "not kill-listed again");
+  delete process.env.MOCK_TEXT;
+  await fire("carl", "yo");
+  await until("a reply without it goes out", () => outs().length === 1);
+});
+
+await test("screening: only a clear PASS gets out, anything else is dropped", { screen: true }, async (t) => {
+  await fire("bob", "yo");
+  await sleep(600);
+  assert.equal((await t.sent()).length, 0, "the mock's normal answer isn't PASS");
+  process.env.MOCK_TEXT = "PASS";
+  await fire("bob", "yo again");
+  await until("sent", () => outs().length === 1);
+});
+
 await test("minor: the toggle turns the alert off, the age still isn't stored", { detectMinors: false }, async () => {
   const id = start();
   await fire("bob", "im 14");

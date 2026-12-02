@@ -52,12 +52,15 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 
 | **Block the n-word** | On by default. Tells the model not to, and checks every AI reply (spacing, leetspeak, lookalike letters). A caught reply is retried once, then dropped. Toggle it in the **Filter** card |
 | **Extra blocked words** | Your own list; same retry-then-drop behaviour. Whole words, leetspeak included: `ass` doesn't catch "class". `*ass*` matches anywhere, `ass*` / `*ass` at one end |
+| **Blocked only around someone under 18** | A second list that only counts while someone in the chat has said they're under 18. The model is then also told: nothing sexual, romantic or flirty |
+| **Screen every reply** | Off by default. A second model you pick checks each reply and it only goes out on a clear PASS (an error counts as no). One extra call per reply; a blocked reply is retried once, then dropped |
 
 ### Staying in control
 - **Kill switch** (top bar, or `Ctrl+Shift+K` while the panel is focused) stops the AI everywhere at once: queues are cleared and replies being written or typed are never sent. Only **Resume all** undoes it. Your drafts are kept.
 - **Per channel:** the stop icon on a watched channel. **Per person:** click them under **People** in the Experiment card; the AI never answers them and doesn't see what they write. All of these survive a restart.
 - **Asked if it's a bot?** The AI dodges without claiming to be human. You're alerted on the first question, with buttons to take over or pause (the channel keeps going until you do; can be turned off). If people keep asking (limits are in the **Alerts** card), it pauses in that channel and alerts you with a banner, a sound and a Windows notification: take over, or resume it.
-- **Alerts** for someone saying they're under 18, DMs during a run (when turned off) and replies the filter dropped. They only tell you; you decide.
+- **Alerts** for someone saying they're under 18, DMs during a run (when turned off) and replies the filter dropped.
+- **Under 18 → stop answering them** (on by default, **Alerts** card): they go on your kill list, and a reply already being written to them is dropped. The alert has a **Keep answering** button.
 - A reply to a possible crisis message (self-harm, abuse, medical emergency) is never sent automatically. It waits in Drafts for you.
 
 ### Runs
