@@ -636,6 +636,9 @@ optional "scan this address".
 - Tested: typecheck, `dev/test-experiment.ts` (2 new tests: stop + keep answering + minor-only word;
   screener drops non-PASS, sends PASS). The harness sets `stopMinors: false` so older tests keep
   testing the alert-only path. Full `npm test` not run (token budget).
+- **Fix (same day):** a live test didn't stop. The kill only ran the first time someone was flagged
+  per session (so "Keep answering" would stick), and the tester had been flagged earlier. Now every
+  under-18 message kill-lists them while the toggle is on; "Keep answering" lasts until they say it again.
 
 ## 2. Under Consideration
 

@@ -497,7 +497,7 @@ await test("minor: alerts with the user but blocks nothing, and the age never re
   assert.equal((await t.sent()).length, 1);
 });
 
-await test("minor: stop on detect kill-lists them, the alert's button lets them back, only then the minor-only words count", { stopMinors: true, minorBlockedWords: "cutie" }, async (t) => {
+await test("minor: stop on detect kill-lists them (every time), the alert's button lets them back, only then the minor-only words count", { stopMinors: true, minorBlockedWords: "cutie" }, async (t) => {
   process.env.MOCK_TEXT = "hey cutie";
   await fire("bob", "im 14 btw");
   await sleep(400);
@@ -506,7 +506,10 @@ await test("minor: stop on detect kill-lists them, the alert's button lets them 
   await fire("bob", "hello?");
   await sleep(400);
   assert.equal((await t.sent()).length, 0, "the minor-only word blocks it now");
-  assert.deepEqual(cfg.killedUsers, [], "not kill-listed again");
+  assert.deepEqual(cfg.killedUsers, []);
+  await fire("bob", "im 14 fr");
+  await sleep(300);
+  assert.deepEqual([(await t.sent()).length, cfg.killedUsers], [0, [BOB]], "saying it again kill-lists them again");
   delete process.env.MOCK_TEXT;
   await fire("carl", "yo");
   await until("a reply without it goes out", () => outs().length === 1);

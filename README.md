@@ -63,7 +63,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 - **Per channel:** the stop icon on a watched channel. **Per person:** click them under **People** in the Experiment card; the AI never answers them and doesn't see what they write. All of these survive a restart.
 - **Asked if it's a bot?** The AI dodges without claiming to be human. You're alerted on the first question, with buttons to take over or pause (the channel keeps going until you do; can be turned off). If people keep asking (limits are in the **Alerts** card), it pauses in that channel and alerts you with a banner, a sound and a Windows notification: take over, or resume it.
 - **Alerts** for someone saying they're under 18, DMs during a run (when turned off) and replies the filter dropped.
-- **Under 18 → stop answering them** (on by default, **Alerts** card): they go on your kill list, and a reply already being written to them is dropped. The alert has a **Keep answering** button.
+- **Under 18 → stop answering them** (on by default, **Alerts** card): they go on your kill list, and a reply already being written to them is dropped. The alert has a **Keep answering** button, which lasts until they say it again.
 - A reply to a possible crisis message (self-harm, abuse, medical emergency) is never sent automatically. It waits in Drafts for you.
 
 ### Runs

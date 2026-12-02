@@ -281,9 +281,8 @@ export class Engine {
 
   /** Whoever says they're under 18 gets no notes, whether or not that's alerted. */
   private minor(author: DMessage["author"], member?: DMessage["member"]) {
-    const isNew = !this.minors.has(author.id);
     this.minors.add(author.id);
-    if (isNew && this.getCfg().stopMinors && !this.userKilled(author.id)) this.killUser({ id: author.id, name: displayName(author) }, true); // once: "Keep answering them" sticks
+    if (this.getCfg().stopMinors && !this.userKilled(author.id)) this.killUser({ id: author.id, name: displayName(author) }, true); // every time: "Keep answering" lasts until they say it again
     if (!this.getCfg().dontRemember.some((u) => u.id === author.id)) this.dontRemember({ id: author.id, name: displayName(author) }, true, allNames(author, member), true);
   }
 
