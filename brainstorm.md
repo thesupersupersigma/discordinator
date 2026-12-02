@@ -639,6 +639,10 @@ optional "scan this address".
 - **Fix (same day):** a live test didn't stop. The kill only ran the first time someone was flagged
   per session (so "Keep answering" would stick), and the tester had been flagged earlier. Now every
   under-18 message kill-lists them while the toggle is on; "Keep answering" lasts until they say it again.
+- **Fix (same day):** GIF/picture captions came out empty with Haiku left on its default reasoning:
+  it thinks by default and used the whole 250-token caption limit. Captions now get the thinking
+  budget on top when no level is set (a set level already got it in `ai.ts`). Also seen live: a
+  model marked "can see pictures" that can't (DeepSeek v4.1 flash) silently ignores them.
 
 ## 2. Under Consideration
 

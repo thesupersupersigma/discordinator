@@ -10,7 +10,7 @@ import { DATA, erase } from "./data.ts";
 import { minorSignal } from "./detectors.ts";
 import type { DMessage } from "./discord.ts";
 import { fileType, frames, probe, wav, type FileType } from "./ffmpeg.ts";
-import { isLocal, missing, PROVIDERS, sttReady, timeoutMs } from "./providers.ts";
+import { isLocal, levelFor, missing, PROVIDERS, sttReady, timeoutMs } from "./providers.ts";
 
 const DIR = join(DATA, "media-cache");
 const TMP = join(DIR, "tmp");
@@ -311,7 +311,8 @@ export class Media {
     if (!this.visionReady(cfg)) throw new Error("no vision model is set up");
     r.provider = `${cfg.visionProvider}:${cfg.visionModel}`;
     this.count("visionCalls", 1);
-    const { text } = await this.complete({ provider: cfg.visionProvider, model: cfg.visionModel, maxTokens: 250, system: CAPTION, user: "Write the caption.", pictures, cloudMs: 30_000 });
+    const thinks = !levelFor(cfg, cfg.visionProvider, cfg.visionModel); // a model left on its default may think: room for that, or the caption comes out empty (a set level gets it in ai.ts)
+    const { text } = await this.complete({ provider: cfg.visionProvider, model: cfg.visionModel, maxTokens: 250 + (thinks ? cfg.thinkingBudget : 0), system: CAPTION, user: "Write the caption.", pictures, cloudMs: 30_000 });
     if (!text.trim()) throw new Error("the vision model answered nothing");
     return plain(text, 700);
   }
