@@ -107,6 +107,7 @@ interface Origin {
   provider: string;
   model: string;
   to: string | null; // who it answers
+  toId: string | null;
   triggeredAt: number;
   genMs: number;
   reasoning: Answer["reasoning"];
@@ -149,6 +150,8 @@ export class Engine {
   private tint: 0 | 1 = 0;
   private inflight = new Set<{ channelId: string; ctrl: AbortController }>(); // generations and sends; aborted ones never reach Discord
   private suspects = new Map<string, Suspect[]>(); // per channel, since the last resume
+  private outbox = new Map<string, { t: number; chars: number; to: string | null }[]>(); // per channel: the AI's messages of the last 10 minutes
+  private quick = new Map<string, number[]>(); // "channel person" → when they answered the AI faster than a person could, in a row
   private lastAuthor = new Map<string, string>(); // per channel
   private people = new Map<string, Person>(); // recently active, oldest first
   private alerts = new Map<string, Alert>();
@@ -308,7 +311,7 @@ export class Engine {
     this.wipes++;
     this.echo.clear();
     this.media.wipe();
-    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.lastAuthor, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
+    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
     this.emit("drafts", []);
     this.pushLive();
   }
@@ -324,7 +327,7 @@ export class Engine {
     const { [channelId]: was, ...rest } = cfg.stoppedChannels;
     if (!was) return;
     this.suspects.delete(channelId);
-    for (const a of this.alerts.values()) if ((a.kind === "pressing" || a.kind === "question") && a.channelId === channelId) this.alerts.delete(a.id);
+    for (const a of this.alerts.values()) if ((a.kind === "pressing" || a.kind === "question" || a.kind === "loop") && a.channelId === channelId) this.alerts.delete(a.id);
     this.setCfg({ ...cfg, stoppedChannels: rest });
     this.runs.event("resume", channelId, { scope: "channel" });
     this.here.run(channelId, () => this.log("info", `AI resumed in ${this.label(channelId)}`));
@@ -365,7 +368,7 @@ export class Engine {
   }
 
   /** A detector fired: log it and alert the owner. What happens next is up to him. */
-  private guardrail(kind: "crisis" | "minor" | "dm" | "filter", w: WatchedChannel, m: DMessage | null, reason: string, showText = true) {
+  private guardrail(kind: "crisis" | "minor" | "dm" | "filter" | "loop", w: WatchedChannel, m: DMessage | null, reason: string, showText = true) {
     const who = m && { userId: m.author.id, names: allNames(m.author, m.member), messageId: m.id };
     this.runs.event("guardrail", w.id, { guardrail: kind, ...who });
     const messages = m && showText ? [{ author: displayName(m.author), text: this.text(m) }] : [];
@@ -395,6 +398,36 @@ export class Engine {
     for (const a of this.alerts.values()) if (a.kind === "question" && a.channelId === w.id) this.alerts.delete(a.id); // the pause says it all
     this.runs.event("pause", w.id, { scope: "channel", reason: "pressing" });
     this.alert({ kind: "pressing", user: null, channelId: w.id, reason: `paused: ${reason}`, messages: list.slice(-5).map(({ author, text }) => ({ author, text })) }, who);
+    this.stopChannel(w.id, "pause");
+  }
+
+  /** Loop breaker, rate cap: too many AI messages in one channel. Counted per message, so a burst counts per part. */
+  private sentByAi(w: WatchedChannel, chars: number, to: string | null) {
+    const now = Date.now();
+    const list = [...(this.outbox.get(w.id) ?? []).filter((o) => now - o.t < 600_000), { t: now, chars, to }];
+    this.outbox.set(w.id, list);
+    if (list.length >= this.getCfg().rateCap) this.loop(w, null, `${list.length} AI messages here in 10 minutes`);
+  }
+
+  /** Loop breaker, ping-pong: someone who answers the AI faster than a person could, every time, is probably another bot. */
+  private pingPong(w: WatchedChannel, m: DMessage, at: number, afterMe: boolean) {
+    const out = this.outbox.get(w.id)?.at(-1);
+    if (!afterMe || !out || out.to !== m.author.id) return;
+    const cfg = this.getCfg();
+    const key = `${w.id} ${m.author.id}`;
+    const humanMs = 1500 + out.chars * 40 + this.text(m).length * 100; // notice, read the AI's at 25 chars/s, type theirs at 10 chars/s
+    if (at - out.t >= Math.min(cfg.loopFastSec * 1000, humanMs)) return void this.quick.delete(key);
+    const list = [...(this.quick.get(key) ?? []).filter((t) => at - t < cfg.loopWindowMin * 60_000), at];
+    this.quick.set(key, list);
+    if (list.length >= cfg.loopReplies) this.loop(w, m, `${displayName(m.author)} answered the AI ${list.length}× in a row faster than a person could. This looks like another bot, AI paused here`);
+  }
+
+  private loop(w: WatchedChannel, m: DMessage | null, reason: string) {
+    if (this.blocked(w.id) || !(this.running || this.runs.active)) return;
+    this.outbox.delete(w.id);
+    for (const k of this.quick.keys()) if (k.startsWith(`${w.id} `)) this.quick.delete(k);
+    this.runs.event("pause", w.id, { scope: "channel", reason: "loop" });
+    this.guardrail("loop", w, m, m ? reason : `${reason}, AI paused here`);
     this.stopChannel(w.id, "pause");
   }
 
@@ -555,6 +588,7 @@ export class Engine {
     if (minor) this.minor(m.author, m.member);
     if (minor && cfg.detectMinors) this.guardrail("minor", w, m, `${displayName(m.author)} says they're under 18`, false);
     this.trackSuspicion(w, m, mentioned || isDM || afterMe);
+    this.pingPong(w, m, at, afterMe);
     this.pushLive();
 
     const wouldTrigger = cfg.trigger === "all" || (cfg.trigger === "mention" && (mentioned || isDM));
@@ -673,7 +707,7 @@ export class Engine {
     const w = this.watched(m.channel_id);
     const me = this.getDc()?.user;
     const old = this.seen.get(m.id);
-    if (!w || !me || !old || typeof m.content !== "string" || m.content === old.content) return;
+    if (!w || !me || !old || old.author.id === me.id || typeof m.content !== "string" || m.content === old.content) return; // its own edits aren't suspicion
     const before = this.text(old);
     if (inCrisis(before)) this.wasCrisis.add(m.id); // editing it away doesn't undo it
     old.content = m.content;
@@ -917,7 +951,7 @@ export class Engine {
         const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden };
+        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),
@@ -1011,8 +1045,9 @@ export class Engine {
         this.spoke(w.id, dc.user!.id);
         if (sent) this.remember(sent.id, { channelId: w.id, by: "ai", burst: count > 1 ? burstId : null });
         this.lastSend.set(w.id, Date.now());
+        this.sentByAi(w, text.length, origin?.toId ?? null);
         this.log("out", `${channelLabel(w)} — you${count > 1 ? ` (${n}/${count})` : ""}: ${text}`, { hush: origin?.agesHidden, msg: sent && { id: sent.id, by: "ai", burst: count > 1 ? burstId : null, tint, deleted: false } });
-        const { burst: _burst, to: _to, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
+        const { burst: _burst, to: _to, toId: _toId, prompt, triggeredAt, agesHidden, ...rest } = origin ?? {};
         this.runs.event("message_out", w.id, { messageId: sent?.id, content: agesHidden ? hideAges(text) : text, replyToMessageId: n === 1 ? replyTo : null, latencyMs: triggeredAt && Date.now() - triggeredAt, burstId, partIndex: n, partCount: count, delayMs: Date.now() - last, ...rest }, prompt);
         last = Date.now();
         this.pushLive();

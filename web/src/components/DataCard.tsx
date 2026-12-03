@@ -65,7 +65,7 @@ export function DataCard() {
             <input value={word} onChange={(e) => setWord(e.target.value)} autoComplete="off" spellCheck={false} />
           </label>
           <div className="exp-actions">
-            <Button variant="danger" type="submit" loading={busy} disabled={word !== "delete"}>
+            <Button variant="danger" type="submit" loading={busy} disabled={word.trim().toLowerCase() !== "delete"}>
               Delete everything
             </Button>
             <Button type="button" onClick={() => dialog.current?.close()}>Cancel</Button>

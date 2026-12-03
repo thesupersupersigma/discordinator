@@ -53,6 +53,10 @@ export const DEFAULTS: Config = {
   pressRepeat: 2,
   pressPeople: 2,
   pressWindowMin: 10,
+  loopReplies: 6,
+  loopWindowMin: 5,
+  loopFastSec: 8,
+  rateCap: 20,
   detectMinors: true,
   stopMinors: true,
   minorBlockedWords: "",
@@ -303,6 +307,18 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
       case "pressWindowMin":
         next.pressWindowMin = num(v, 1, 1440, cfg.pressWindowMin);
+        break;
+      case "loopReplies":
+        next.loopReplies = Math.round(num(v, 2, 50, cfg.loopReplies));
+        break;
+      case "loopWindowMin":
+        next.loopWindowMin = num(v, 1, 60, cfg.loopWindowMin);
+        break;
+      case "loopFastSec":
+        next.loopFastSec = num(v, 1, 60, cfg.loopFastSec);
+        break;
+      case "rateCap":
+        next.rateCap = Math.round(num(v, 1, 200, cfg.rateCap));
         break;
       case "refreshHours":
         next.refreshHours = num(v, 1, 24, cfg.refreshHours);

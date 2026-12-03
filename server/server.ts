@@ -327,7 +327,7 @@ const routes: [string, RegExp, Handler][] = [
 
   ["POST", /^\/api\/data\/delete$/, async (req, res) => {
     const { confirm, secrets, settings } = await readBody(req);
-    if (confirm !== "delete") throw new Error("Type delete to confirm");
+    if (typeof confirm !== "string" || confirm.trim().toLowerCase() !== "delete") throw new Error("Type delete to confirm");
     const { wiped, cfg: next } = await deleteAll(engine, () => cfg, { secrets: secrets === true, settings: settings === true });
     if (secrets === true) {
       dc?.disconnect();

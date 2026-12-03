@@ -176,10 +176,16 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
             <Slider label="Typing randomness" value={c.typingJitter} min={0} max={80} step={5} unit="%" onCommit={(v) => set({ typingJitter: v })} />
           </>
         )}
+        <Field label="Loop breaker" hint="Pauses the channel and alerts you, so two AI-run accounts can't keep answering each other.">
+          <Slider label="Pause when someone answers it too fast" value={c.loopReplies} min={2} max={20} unit="× in a row" onCommit={(v) => set({ loopReplies: v })} hint="Faster than a person could read its message and type theirs." />
+          <Slider label="…within" value={c.loopWindowMin} min={1} max={30} unit=" min" onCommit={(v) => set({ loopWindowMin: v })} />
+          <Slider label="…each within" value={c.loopFastSec} min={1} max={30} unit=" s" onCommit={(v) => set({ loopFastSec: v })} />
+          <Slider label="Most AI messages per channel in 10 min" value={c.rateCap} min={1} max={100} onCommit={(v) => set({ rateCap: v })} hint="Every message of a reply counts." />
+        </Field>
         <div className="toggles">
           <Switch checked={c.typingSim} onChange={(v) => set({ typingSim: v })} label="Fake typing" hint="Shows “is typing…” for a beat before sending." />
           <Switch checked={c.replyAsReply} onChange={(v) => set({ replyAsReply: v })} label="Send as a reply" hint="Uses Discord's reply arrow on the message that triggered it." />
-          <Switch checked={c.ignoreBots} onChange={(v) => set({ ignoreBots: v })} label="Ignore bots" />
+          <Switch checked={c.ignoreBots} onChange={(v) => set({ ignoreBots: v })} label="Ignore bots" hint="Bot accounts only. Another AI on a user account gets caught by the loop breaker below." />
           <Switch checked={c.saveSecrets} onChange={(v) => set({ saveSecrets: v })} label="Remember token & keys" hint="Saved to config.json on this PC." />
         </div>
       </Card>

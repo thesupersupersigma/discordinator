@@ -32,7 +32,7 @@ export function AlertBanner({ state, onState }: { state: AppState; onState: (s: 
                   </ul>
                 )}
                 <div className="alert-actions">
-                  {a.kind === "pressing" ? (
+                  {a.kind === "pressing" || a.kind === "loop" ? (
                     <>
                       <Button variant="primary" onClick={on("takeover")}>
                         <Hand size={15} /> I'll take over
@@ -66,7 +66,7 @@ export function AlertBanner({ state, onState }: { state: AppState; onState: (s: 
                   )}
                 </div>
               </div>
-              {a.kind === "pressing" && (
+              {(a.kind === "pressing" || a.kind === "loop") && (
                 <button className="icon-btn" title="Hide this (the channel stays paused)" aria-label="Hide this alert" onClick={on("dismiss")}>
                   <X size={16} />
                 </button>

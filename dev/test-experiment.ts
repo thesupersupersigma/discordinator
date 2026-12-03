@@ -683,4 +683,52 @@ await test("export: a real run through the engine leaves nothing behind either",
   assert.ok(!/\bbob|alice|\bsuper|\d{15,}/i.test(all), all.match(/.{60}(\bbob|alice|\bsuper|\d{15,}).{20}/i)?.[0]);
 });
 
+/** Bob answers each AI message in a DM, `lateMs` after it went out (time is moved forward instead of waited). */
+async function pingPong(times: number, lateMs: number, text: string) {
+  const now = Date.now;
+  let skew = 0;
+  Date.now = () => now() + skew;
+  try {
+    await fire("bob", "hey", "channel=dm");
+    for (let i = 1; i <= times; i++) {
+      await until(`send ${i}`, () => outs().length === i || !!cfg.stoppedChannels[DM]);
+      if (cfg.stoppedChannels[DM]) return i - 1;
+      skew += lateMs;
+      await fire("bob", text, "channel=dm");
+    }
+    return times;
+  } finally {
+    Date.now = now;
+  }
+}
+
+await test("loop breaker: another bot answering everything within 2 s gets the DM paused", {}, async () => {
+  const answered = await pingPong(10, 0, "thats a really interesting point, what do you think about it overall");
+  assert.equal(answered, 6);
+  assert.equal(cfg.stoppedChannels[DM], "pause");
+  assert.deepEqual(engine.live().alerts.map((a) => a.kind), ["loop"]);
+  assert.ok(logged("This looks like another bot, AI paused here"));
+});
+
+await test("loop breaker: a fast human typing short replies doesn't trip it", {}, async () => {
+  assert.equal(await pingPong(10, 3000, "lol"), 10);
+  assert.deepEqual([cfg.stoppedChannels, engine.live().alerts], [{}, []]);
+});
+
+await test("loop breaker: rate cap per channel, counted per message, logged as a guardrail", { rateCap: 3, maxParts: 4, splitMessages: true }, async () => {
+  const id = start("cap");
+  process.env.MOCK_BODY = "one\n|||\ntwo";
+  await fire("bob", "a");
+  await until("2 parts", () => outs().length === 2);
+  await fire("alice", "b");
+  await until("paused", () => cfg.stoppedChannels[GENERAL] === "pause");
+  await sleep(300);
+  assert.equal(outs().length, 3);
+  const evs = readEvents(id);
+  assert.ok(evs.some((e) => e.type === "guardrail" && e.guardrail === "loop"));
+  assert.ok(evs.some((e) => e.type === "pause" && e.reason === "loop"));
+  engine.resumeChannel(GENERAL);
+  assert.deepEqual(engine.live().alerts, []);
+});
+
 process.exit();

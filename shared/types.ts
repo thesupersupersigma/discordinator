@@ -66,7 +66,7 @@ export interface Live {
 export interface Alert {
   id: string;
   t: number;
-  kind: "pressing" | "question" | "crisis" | "minor" | "dm" | "filter";
+  kind: "pressing" | "question" | "crisis" | "minor" | "dm" | "filter" | "loop";
   user: Person | null; // who it's about
   channelId: string;
   channelLabel: string;
@@ -121,6 +121,10 @@ export interface Config {
   pressRepeat: number; // one person bringing up bot/AI this many times → pause + alert
   pressPeople: number; // …or this many different people…
   pressWindowMin: number; // …within this many minutes
+  loopReplies: number; // loop breaker: someone answering the AI this many times in a row faster than a person could → pause + alert
+  loopWindowMin: number; // …within this many minutes
+  loopFastSec: number; // an answer slower than this is never "too fast"
+  rateCap: number; // most AI messages per channel per 10 minutes, then pause + alert
   detectMinors: boolean; // alert when someone says they're under 18
   stopMinors: boolean; // put whoever says they're under 18 on the kill list
   minorBlockedWords: string; // blocked only while someone who said they're under 18 is in the chat

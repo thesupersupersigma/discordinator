@@ -11,6 +11,7 @@ const TEXT: Record<Alert["kind"], string> = {
   minor: "Someone says they are under 18.",
   dm: "Someone sent a DM and DMs are off for this run.",
   filter: "The filter dropped an AI reply.",
+  loop: "This looks like another bot, or the AI hit its rate cap. The AI is paused there.",
 };
 
 const script = (text: string) => `
