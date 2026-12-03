@@ -249,4 +249,88 @@ await test("human timing: kill switches and pauses cancel the wait at once", { h
   assert.equal((await t.sent()).length, 0);
 });
 
+process.stdout.write("\nschedule\n");
+const { around, DEFAULT_GRID } = await import("../server/schedule.ts");
+const ALL = Array(7).fill("1".repeat(24));
+const NONE = Array(7).fill("0".repeat(24));
+const MON_EVENING = ["0".repeat(17) + "1".repeat(7), ...Array(6).fill("0".repeat(24))];
+const utc = (s: string) => Date.parse(`${s}Z`);
+
+await test("schedule: hours in a timezone, edges, daily jitter and days off", {}, () => {
+  const base = { scheduleGrid: MON_EVENING, scheduleJitterMin: 0, dayOffChance: 0 };
+  assert.deepEqual(["2026-11-30T16:50", "2026-11-30T17:05", "2026-11-30T18:00", "2026-11-30T23:50", "2026-12-01T00:10"].map((t) => around(base, "UTC", utc(t))), ["off", "edge", "on", "edge", "off"]);
+  assert.equal(around(base, "America/Chicago", utc("2026-11-30T18:00")), "off", "noon in Chicago");
+  assert.equal(around(base, "America/Chicago", utc("2026-11-30T23:30")), "on");
+  assert.equal(around({ ...base, scheduleGrid: ALL }, null), "on");
+  assert.equal(around({ ...base, scheduleGrid: NONE }, null), "off");
+  // ±60 min: the start moves from day to day, within bounds, and stays put within a day
+  const starts = Array.from({ length: 40 }, (_, w) => {
+    const monday = utc("2026-11-30T15:30") + w * 7 * 86_400_000;
+    for (let m = 0; m <= 210; m += 5) if (around({ ...base, scheduleJitterMin: 60 }, "UTC", monday + m * 60_000) !== "off") return m;
+    return -1;
+  });
+  assert.ok(starts.every((m) => m >= 30 && m <= 150), `${starts}`);
+  assert.ok(new Set(starts).size > 5, "it isn't the same every day");
+  const days = (chance: number) => Array.from({ length: 300 }, (_, d) => around({ scheduleGrid: ALL, scheduleJitterMin: 0, dayOffChance: chance }, "UTC", utc("2026-01-01T12:00") + d * 86_400_000)).filter((x) => x === "off").length;
+  assert.deepEqual([days(0), days(100)], [0, 300]);
+  assert.ok(days(30) > 60 && days(30) < 120, `${days(30)}`);
+  assert.equal(DEFAULT_GRID.length, 7);
+});
+
+await test("schedule: away, nothing is answered; a ping waits and is answered when back, told how long ago", { schedule: true, scheduleGrid: NONE, trigger: "all" }, async (t) => {
+  runs.start("r", "", { id: "111111111111111111", names: ["Super"] }, cfg);
+  const id = runs.live()!.id;
+  await fire("carl", "chatter", "");
+  const ping = await fire("bob", "u there?");
+  await sleep(300);
+  assert.equal((await t.sent()).length, 0);
+  assert.ok(logged("away (schedule): not answering") && logged("Bob's message waits until it's back"));
+  engine.scheduleTick();
+  cfg.scheduleGrid = ALL;
+  engine.scheduleTick();
+  await until("answered when back", () => outs().length === 1);
+  assert.deepEqual((await t.sent()).map(ref), [ping]);
+  assert.match(JSON.stringify((await mock()).lastPrompt), /It was sent 1 min ago, while you were away/);
+  const states = (await import("../server/runs.ts")).readEvents(id).filter((e) => e.type === "schedule" && e.channelId === GENERAL).map((e) => e.state);
+  assert.deepEqual(states, ["away_kept", "away", "online", "late"]);
+  runs.stop();
+});
+
+await test("schedule: pings too old when it's back are dropped; ⚡ ignores the schedule", { schedule: true, scheduleGrid: NONE, awayMaxAgeMin: 0 }, async (t) => {
+  await fire("bob", "u there?");
+  await sleep(50);
+  cfg.scheduleGrid = ALL;
+  engine.scheduleTick();
+  await sleep(300);
+  assert.equal((await t.sent()).length, 0);
+  assert.ok(logged("back: dropped, too old,"));
+  cfg.scheduleGrid = NONE;
+  await engine.replyNow(GENERAL);
+  await until("⚡ answered", () => outs().length === 1);
+});
+
+await test("presence: never touched while the toggle is off; follows the schedule when on, once per change", { schedule: true, scheduleGrid: ALL }, async () => {
+  const G = globalThis as any;
+  G.__presence = [];
+  engine.scheduleTick();
+  cfg.scheduleGrid = NONE;
+  engine.scheduleTick();
+  assert.deepEqual(G.__presence, []);
+  cfg.presence = true;
+  engine.scheduleTick();
+  engine.scheduleTick();
+  cfg.scheduleGrid = ALL;
+  engine.scheduleTick();
+  await sleep(50);
+  assert.deepEqual(G.__presence, ["invisible", "online"]);
+  cfg.presence = false;
+  cfg.scheduleGrid = NONE;
+  engine.scheduleTick();
+  cfg.schedule = false;
+  cfg.presence = true;
+  engine.scheduleTick();
+  await sleep(50);
+  assert.deepEqual(G.__presence, ["invisible", "online"], "off, or no schedule to follow: untouched");
+});
+
 process.exit();

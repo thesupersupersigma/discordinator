@@ -7,6 +7,7 @@ import { DataCard } from "./DataCard.tsx";
 import { DebugCard } from "./DebugCard.tsx";
 import { MemoryCard } from "./MemoryCard.tsx";
 import { PersonaCard } from "./PersonaCard.tsx";
+import { ScheduleCard } from "./ScheduleCard.tsx";
 import { MediaCard } from "./MediaCard.tsx";
 import { ModelPicker, ReasoningPicker } from "./ModelPicker.tsx";
 import { LocalScan, ProviderPicker, ProviderSetup, SavedKeys } from "./Providers.tsx";
@@ -204,6 +205,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           <Switch checked={c.saveSecrets} onChange={(v) => set({ saveSecrets: v })} label="Remember token & keys" hint="Saved to config.json on this PC." />
         </div>
       </Card>
+
+      <ScheduleCard state={state} set={set} />
 
       <DataCard />
     </div>

@@ -10,7 +10,7 @@ export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 // ---------- experiment runs ----------
 export type SuspicionLevel = "hint" | "question" | "accusation" | "probe";
 export type EventType =
-  | "message_in" | "message_in_edit" | "message_out" | "message_out_manual" | "message_edit" | "message_delete" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end";
+  | "message_in" | "message_in_edit" | "message_out" | "message_out_manual" | "message_edit" | "message_delete" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end" | "schedule";
 
 export interface RunInfo {
   id: string;
@@ -113,6 +113,12 @@ export interface Config {
   activeMin: number;
   readWpm: number; // reading speed for what it answers, and what it missed while away
   maxWaitSec: number; // noticing + reading never take longer than this
+  schedule: boolean; // only answer on its own during these hours, in each server's persona timezone (or this PC's)
+  scheduleGrid: string[]; // Monday first: 24 characters each, "1" = around that hour
+  scheduleJitterMin: number; // every day the hours shift by up to ± this
+  dayOffChance: number; // % chance a day is a day off
+  awayMaxAgeMin: number; // pings while away are answered when back if they're no older than this
+  presence: boolean; // set the account's status to match the schedule. Off: never touched
   allowEdits: boolean; // the model may edit a message it just sent
   ignoreBots: boolean;
   saveSecrets: boolean;

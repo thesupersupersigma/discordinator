@@ -76,6 +76,7 @@ void findFfmpeg().then((found) => {
   broadcast("state", state());
 });
 setInterval(() => engine.running && dc?.user && void engine.memory.tick(), 60_000);
+setInterval(() => engine.scheduleTick(), 30_000);
 if (resumedRun) engine.log("info", `run "${resumedRun}" is still active`);
 
 function setCfg(next: Config) {
@@ -107,6 +108,10 @@ async function connectDiscord() {
     if (s === "ready" || s === "resumed") {
       engine.log("info", `gateway ${s} as ${client.user ? displayName(client.user) : "?"}`);
       for (const w of cfg.watched) if (w.guildId) client.subscribe(w.guildId, w.id);
+      if (s === "ready") {
+        engine.presenceSent = null; // a new session starts with the default status
+        engine.scheduleTick();
+      }
     } else if (s === "reconnecting") engine.log("warn", "gateway dropped, reconnecting…");
   });
   client.on("message", (m) => void engine.onMessage(m));

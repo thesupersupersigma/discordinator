@@ -12,10 +12,12 @@ import { clock, itemsOf, Media, type MediaItem } from "./media.ts";
 import { EDIT_NOTE, isSkip, parseParts, splitNote } from "./split.ts";
 import { classify, DEFLECT, leaksPrompt, pressing, type Suspect } from "./suspicion.ts";
 import { effectivePrompt, promptHash, type RunLog } from "./runs.ts";
-import { personaBlock, personaFor } from "./persona.ts";
+import { personaBlock, personaFor, personaZone } from "./persona.ts";
+import { around, type Around } from "./schedule.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const secs = (ms: number) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s` : `${Math.round(ms / 1000)} s`);
+const ago = (ms: number) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${Math.floor(ms / 3600_000)} h ${Math.round((ms % 3600_000) / 60_000)} min`);
 const PING_SCALE = 0.5; // a ping or DM is noticed this much faster than the quick range: there's a notification
 
 const QUEUE_CAP = 5; // direct triggers waiting per channel; a raid can't make it answer more than this
@@ -160,6 +162,10 @@ export class Engine {
   private quick = new Map<string, number[]>(); // "channel person" → when they answered the AI faster than a person could, in a row
   private lastAuthor = new Map<string, string>(); // per channel
   private spokeAt = new Map<string, number>(); // per channel: when the account last said something there, AI or by hand
+  private away = new Map<string, DMessage[]>(); // per channel: direct triggers that came in while it was away (schedule)
+  private late = new WeakSet<DMessage>(); // …and are being answered now that it's back
+  private wasAround = new Map<string, Around>();
+  presenceSent: string | null = null; // the status last set; null = set it again (after a reconnect)
   private people = new Map<string, Person>(); // recently active, oldest first
   private alerts = new Map<string, Alert>();
   media: Media;
@@ -318,7 +324,7 @@ export class Engine {
     this.wipes++;
     this.echo.clear();
     this.media.wipe();
-    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.spokeAt, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
+    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.spokeAt, this.away, this.wasAround, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
     this.emit("drafts", []);
     this.pushLive();
   }
@@ -607,6 +613,12 @@ export class Engine {
     if (wouldTrigger && blocked) return this.log("info", `not replying: ${blocked}`);
     if (wouldTrigger && this.userKilled(m.author.id)) return this.log("info", `not replying: ${displayName(m.author)} is on your kill list`);
     if (wouldTrigger && isDM && this.runs.active && !cfg.dmsInRuns) return this.guardrail("dm", w, m, `${displayName(m.author)} sent a DM, and DMs are off for this run`);
+    if (wouldTrigger && this.aroundState(w) === "off") {
+      if (!(mentioned || isDM)) return this.log("info", `away (schedule): not answering in ${channelLabel(w)}`);
+      this.away.set(w.id, [...(this.away.get(w.id) ?? []), m].slice(-QUEUE_CAP));
+      this.runs.event("schedule", w.id, { state: "away_kept", messageId: m.id, authorId: m.author.id, names: allNames(m.author, m.member) });
+      return this.log("info", `away (schedule): ${displayName(m.author)}'s message waits until it's back, if it's still fresh then`);
+    }
     if (!wouldTrigger) {
       if (mentioned && cfg.trigger === "manual") this.log("info", "manual mode: not replying on its own (use ⚡)");
       return;
@@ -768,6 +780,59 @@ export class Engine {
     return woken;
   }
 
+  /** Whether the schedule has it around in this channel, in its persona's timezone. */
+  private aroundState(w: WatchedChannel): Around {
+    const cfg = this.getCfg();
+    return cfg.schedule ? around(cfg, personaZone(personaFor(cfg, w)?.text ?? "")) : "on";
+  }
+
+  /** Every half minute: comes and goes per channel, answers what came in while it was away, and sets the status if asked to. */
+  scheduleTick() {
+    const cfg = this.getCfg();
+    if (!cfg.schedule) return void this.wasAround.clear();
+    const states = cfg.watched.map((w) => {
+      const now = this.aroundState(w);
+      const was = this.wasAround.get(w.id);
+      this.wasAround.set(w.id, now);
+      if (was === undefined || (was === "off") !== (now === "off")) {
+        this.runs.event("schedule", w.id, { state: now === "off" ? "away" : "online" });
+        this.here.run(w.id, () => this.log("info", `schedule: ${now === "off" ? "away from" : "around in"} ${channelLabel(w)}`));
+      }
+      if (now !== "off") this.back(w);
+      return now;
+    });
+    const dc = this.getDc();
+    if (!cfg.presence || !dc?.user) return; // off: the account's status is never touched
+    const status = states.includes("on") ? "online" : states.includes("edge") ? "idle" : "invisible";
+    if (status === this.presenceSent) return;
+    this.presenceSent = status;
+    dc.setPresence(status);
+    this.log("info", `status set to ${status} (schedule)`);
+  }
+
+  /** Back: what came in while it was away is answered if it's still fresh, the rest is dropped. */
+  private back(w: WatchedChannel) {
+    const list = this.away.get(w.id);
+    if (!list?.length || !this.running) return;
+    this.away.delete(w.id);
+    const maxAge = this.getCfg().awayMaxAgeMin * 60_000;
+    const live = list.filter((m) => !this.userKilled(m.author.id) && !this.deleted.has(m.id));
+    const fresh = live.filter((m) => Date.now() - this.arrived(m) <= maxAge);
+    for (const m of live) {
+      const ageMs = Date.now() - this.arrived(m);
+      const ok = fresh.includes(m);
+      if (ok) this.late.add(m);
+      this.runs.event("schedule", w.id, { state: ok ? "late" : "dropped", ageMs, messageId: m.id });
+      this.here.run(w.id, () => this.log("info", `back: ${ok ? "answering" : "dropped, too old,"} ${displayName(m.author)}'s message from ${ago(ageMs)} ago`));
+    }
+    if (!fresh.length) return;
+    this.queue.set(w.id, [...fresh, ...(this.queue.get(w.id) ?? [])].slice(-QUEUE_CAP));
+    void this.here.run(w.id, () => this.work(w));
+  }
+  private lateNote(t: DMessage) {
+    return this.late.has(t) ? ` It was sent ${ago(Date.now() - this.arrived(t))} ago, while you were away.` : "";
+  }
+
   /** Human timing: how long a person would take to notice these messages and read them. `wait` = what's left of that, counted from when they came in. */
   humanDelay = (w: WatchedChannel, triggers: DMessage[]) => {
     const cfg = this.getCfg();
@@ -869,12 +934,12 @@ export class Engine {
         ...(triggers && triggers.length > 1
           ? [
               `${triggers.length} messages are waiting for your answer:`,
-              ...triggers.map((t) => `- id ${t.id}, from ${displayName(t.author)}: "${this.text(t, shown).slice(0, 300)}"`),
+              ...triggers.map((t) => `- id ${t.id}, from ${displayName(t.author)}: "${this.text(t, shown).slice(0, 300)}"${this.lateNote(t)}`),
               `You are ${username}. Answer each of them separately. Write one block per id, and nothing outside the blocks:`,
               `<reply to="ID">${username}'s message answering that id, or SKIP</reply>`,
             ]
           : [
-              target ? `Reply to ${displayName(target.author)}'s latest message ("${this.text(target, shown).slice(0, 300)}").` : `Write your next message.`,
+              target ? `Reply to ${displayName(target.author)}'s latest message ("${this.text(target, shown).slice(0, 300)}").${this.lateNote(target)}` : `Write your next message.`,
               `You are ${username}. Output only ${username}'s next message, or SKIP.`,
             ]),
       ].join("\n");

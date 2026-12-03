@@ -195,6 +195,11 @@ export class DiscordClient extends EventEmitter {
     this.emit("status", "closed");
   }
 
+  /** The account's status, everywhere. Only ever called while the owner has presence sync on. */
+  setPresence(status: "online" | "idle" | "invisible") {
+    this.sendOp(3, { since: 0, activities: [], status, afk: false });
+  }
+
   /** Ask Discord to stream events for a guild channel (needed for big "lazy" guilds). */
   subscribe(guildId: string, channelId: string) {
     this.sendOp(14, { guild_id: guildId, typing: true, threads: true, activities: false, members: [], channels: { [channelId]: [[0, 99]] } });

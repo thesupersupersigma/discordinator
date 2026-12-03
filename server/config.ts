@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Config, ProviderId, PublicConfig, ReasoningLevel, SecretKey, WatchedChannel } from "../shared/types.ts";
+import { DEFAULT_GRID } from "./schedule.ts";
 import { cleanUrl, isModelKey, isProvider, optInHost, pickPlainHttp, PROVIDERS, urlOf } from "./providers.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
@@ -45,6 +46,12 @@ export const DEFAULTS: Config = {
   activeMin: 5,
   readWpm: 250,
   maxWaitSec: 360,
+  schedule: false,
+  scheduleGrid: DEFAULT_GRID,
+  scheduleJitterMin: 20,
+  dayOffChance: 0,
+  awayMaxAgeMin: 120,
+  presence: false,
   allowEdits: true,
   ignoreBots: true,
   saveSecrets: false,
@@ -311,6 +318,18 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         if (!Number.isNaN(lo) && !Number.isNaN(hi)) next[k] = [Math.min(lo, hi), Math.max(lo, hi)];
         break;
       }
+      case "scheduleGrid":
+        if (Array.isArray(v) && v.length === 7 && v.every((d) => typeof d === "string" && /^[01]{24}$/.test(d))) next.scheduleGrid = v;
+        break;
+      case "scheduleJitterMin":
+        next.scheduleJitterMin = num(v, 0, 180, cfg.scheduleJitterMin);
+        break;
+      case "dayOffChance":
+        next.dayOffChance = num(v, 0, 100, cfg.dayOffChance);
+        break;
+      case "awayMaxAgeMin":
+        next.awayMaxAgeMin = num(v, 0, 1440, cfg.awayMaxAgeMin);
+        break;
       case "activeMin":
         next.activeMin = num(v, 0, 120, cfg.activeMin);
         break;
@@ -408,6 +427,8 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "allowEdits":
       case "typingSim":
       case "humanTiming":
+      case "schedule":
+      case "presence":
       case "replyAsReply":
       case "ignoreBots":
       case "saveSecrets":

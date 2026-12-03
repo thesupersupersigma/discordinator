@@ -239,6 +239,7 @@ class FakeWS extends EventTarget {
       G.__ws = this;
       setTimeout(() => this.push({ op: 0, t: "READY", s: 1, d: { session_id: "s", resume_gateway_url: "wss://x", user: ME } }), 20);
     }
+    if (p.op === 3) (G.__presence ??= []).push(p.d.status);
     if (p.op === 1) setTimeout(() => this.push({ op: 11, d: null, s: null, t: null }), 5);
   }
   close() {
