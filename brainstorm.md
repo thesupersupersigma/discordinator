@@ -701,6 +701,13 @@ it needed its own idle timer and daily cap, and cold posts are the most noticeab
   mock. Found on the way: "queue is capped at 5" and "filter is per answer" in `test-queue.ts`, and "global kill…" in
   `test-experiment.ts`, fail now and then on this PC, also at the commit before this task (timing; not fixed).
 
+### 1.28 Task 11: flaky tests + self-facts re-check — 2026-12-03
+`prompts/11_flaky_tests.md` (Task 10 number stays with ChatGPT's recordings
+idea). Three tests flake on Super's PC (queue cap, filter-per-answer, global
+kill), two of them since before Task 09. Fix the causes (timers, shared mock
+state, unseeded randomness), not the symptoms; 50 clean runs each. Also
+re-check self-facts when a persona sheet is edited (Task 09 gap).
+
 ## 2. Under Consideration
 
 - **Style cloning** — pull your own recent messages from the channel and feed
@@ -840,6 +847,8 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-03**: Task 11 written (1.28: flaky tests, self-facts re-check).
 
 - **2026-12-03**: Task 09 built (1.27): loop breaker + fixes, persona sheets + self-facts, human timing, weekly schedule +
   optional presence, lurker chime-in + reactions. "Start a topic" cut by Super before building.
