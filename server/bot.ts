@@ -138,6 +138,7 @@ interface Origin {
   trigger?: "lurk"; // it chimed in on its own
   noticeMs?: number; // human timing: how long it took to notice the message, and to read it
   readMs?: number;
+  operatorEdited?: boolean; // the owner changed the draft before sending it
   personaHash: string | null; // logged with it, so runs can be compared per persona version without its text or name
 }
 
@@ -247,7 +248,7 @@ export class Engine {
   }
 
   live(): Live {
-    return { run: this.runs.live(), alerts: [...this.alerts.values()], people: [...this.people.values()].reverse(), echoRisk: this.echoRisk(), mediaUsage: this.media.usage };
+    return { run: this.runs.live(), recording: this.runs.rec.channels(), alerts: [...this.alerts.values()], people: [...this.people.values()].reverse(), echoRisk: this.echoRisk(), mediaUsage: this.media.usage };
   }
   private echoRisk() {
     const { debugEcho, debugChannel, watched } = this.getCfg();
@@ -332,6 +333,7 @@ export class Engine {
   async shutDown() {
     this.running = false;
     if (this.runs.active) this.stopRun();
+    this.runs.rec.closeAll("shutdown");
     this.halt();
     this.memory.cancel();
     this.wipes++;
@@ -611,6 +613,7 @@ export class Engine {
     this.runs.event("message_in", w.id, {
       t: at,
       messageId: m.id,
+      createdAt: Date.parse(m.timestamp ?? "") || null, // Discord's time, for messages delivered late after a reconnect
       authorId: m.author.id,
       names: allNames(m.author, m.member),
       content: minor ? "[hidden: says they're under 18]" : this.text(m),
@@ -1315,7 +1318,9 @@ export class Engine {
     const left = [...parts];
     const job = { channelId: d.channelId, ctrl: new AbortController() };
     const { stops, wipes } = this;
-    const origin = this.origins.get(id);
+    const changed = parts.length !== d.parts.length || parts.some((p, i) => p.text !== d.parts[i].text || (p.edit ?? null) !== (d.parts[i].edit ?? null));
+    const was = this.origins.get(id);
+    const origin = was && changed ? { ...was, operatorEdited: true } : was;
     this.drafts.delete(id);
     this.origins.delete(id);
     this.emit("drafts", [...this.drafts.values()]);

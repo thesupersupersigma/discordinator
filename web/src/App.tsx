@@ -95,11 +95,12 @@ function Workspace({ state, onState, logs, clearLogs }: { state: AppState; onSta
       toast((e as Error).message, "error");
     }
   };
+  const record = (c: ChannelInfo, on: boolean) => api.record(c.id, on).then(onState, (e: Error) => toast(e.message, "error"));
 
   return (
     <motion.main className="app" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
       <ServerRail guilds={guilds} selected={selected} watched={state.config.watched} onSelect={setSelected} />
-      <ChannelList title={title} channels={channels} error={chanError} watched={state.config.watched} onToggle={toggle} />
+      <ChannelList title={title} channels={channels} error={chanError} watched={state.config.watched} recording={state.live.recording} onToggle={toggle} onRecord={record} />
       <div className="main">
         <div className="col col-settings">
           <SettingsPanel state={state} onState={onState} />

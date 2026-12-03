@@ -42,7 +42,7 @@ export function DataCard() {
       </div>
       {done && (
         <div className="hint" role="status">
-          Deleted {done.runs} run{done.runs === 1 ? "" : "s"}, {done.servers} server or DM folder{done.servers === 1 ? "" : "s"}, notes on {done.people} {done.people === 1 ? "person" : "people"}, {done.drafts} draft{done.drafts === 1 ? "" : "s"}{done.personas ? `, ${done.personas} persona${done.personas === 1 ? "" : "s"}` : ""}: {size(done)} in all.
+          Deleted {done.runs} run{done.runs === 1 ? "" : "s"}, {done.recordings} recording{done.recordings === 1 ? "" : "s"}, {done.servers} server or DM folder{done.servers === 1 ? "" : "s"}, notes on {done.people} {done.people === 1 ? "person" : "people"}, {done.drafts} draft{done.drafts === 1 ? "" : "s"}{done.personas ? `, ${done.personas} persona${done.personas === 1 ? "" : "s"}` : ""}: {size(done)} in all.
         </div>
       )}
       <dialog ref={dialog} className="confirm" aria-labelledby="delete-all">

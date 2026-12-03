@@ -22,6 +22,7 @@ export const api = {
   dms: () => call<ChannelInfo[]>("/api/dms"),
   watch: (channel: WatchedChannel, on: boolean) => call<AppState>("/api/watch", { channel, on }),
   run: (running: boolean) => call<AppState>("/api/run", { running }),
+  record: (channelId: string, on: boolean) => call<AppState>("/api/record", { channelId, on }),
   replyNow: (channelId: string) => call<{ ok: true }>("/api/reply-now", { channelId }),
   sendDraft: (id: string, parts: Part[]) => call<{ ok: true }>(`/api/drafts/${id}/send`, { parts }),
   deleteMessage: (id: string, burst: boolean) => call<{ deleted: number }>(`/api/messages/${id}/delete`, { burst }),

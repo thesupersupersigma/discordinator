@@ -73,6 +73,7 @@ export function RunPanel({ state, onState }: { state: AppState; onState: (s: App
               transition={{ type: "spring", stiffness: 500, damping: 30 }}
             >
               {w.guildId ? <Hash size={14} /> : <AtSign size={14} />}
+              {state.live.recording.includes(w.id) && <span className="rec-dot" role="img" aria-label="recording" title="Recording" />}
               <span className="watch-name">
                 {w.guildId && <span className="muted">{w.guildName} › </span>}
                 {w.name}

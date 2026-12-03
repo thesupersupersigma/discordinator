@@ -71,6 +71,7 @@ const engine: Engine = new Engine(() => cfg, () => dc, (event, data) => {
   broadcast("state", state());
 });
 const resumedRun = runs.resume();
+const interrupted = runs.rec.recover();
 void findFfmpeg().then((found) => {
   engine.media.ffmpeg = found;
   broadcast("state", state());
@@ -78,6 +79,7 @@ void findFfmpeg().then((found) => {
 setInterval(() => engine.running && dc?.user && void engine.memory.tick(), 60_000);
 setInterval(() => engine.scheduleTick(), 30_000);
 if (resumedRun) engine.log("info", `run "${resumedRun}" is still active`);
+if (interrupted) engine.log("warn", `${interrupted} recording${interrupted > 1 ? "s were" : " was"} still going when the app stopped: closed at the last activity, recording is off`);
 
 function setCfg(next: Config) {
   runs.configChange(cfg, next);
@@ -104,6 +106,7 @@ async function connectDiscord() {
   const client = new DiscordClient(cfg.discordToken);
   client.on("status", (s: string) => {
     gatewayState = s;
+    runs.rec.connection(s === "ready" || s === "resumed");
     broadcast("gateway", s);
     if (s === "ready" || s === "resumed") {
       engine.log("info", `gateway ${s} as ${client.user ? displayName(client.user) : "?"}`);
@@ -264,6 +267,18 @@ const routes: [string, RegExp, Handler][] = [
     }
     engine.running = !!running;
     engine.log("info", engine.running ? `▶ started (${cfg.trigger} trigger, ${cfg.sendMode} mode)` : "■ stopped");
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/record$/, async (req, res) => {
+    const { channelId, on } = await readBody(req);
+    if (typeof on !== "boolean") throw new Error("on must be true or false");
+    const w = cfg.watched.find((x) => x.id === String(channelId));
+    if (!w) throw new Error("Watch the channel first");
+    if (on) runs.rec.start(w);
+    else runs.rec.stop(w.id);
+    engine.log("info", `${on ? "● recording" : "recording stopped in"} ${channelLabel(w)}`);
     broadcast("state", state());
     json(res, 200, state());
   }],
