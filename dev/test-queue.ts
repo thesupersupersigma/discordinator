@@ -2,7 +2,7 @@
 //   npm test        (stop "npm run mock" first, both use port 7999)
 import assert from "node:assert/strict";
 import type { Draft } from "../shared/types.ts";
-import { cfg, client, DEFAULTS, engine, Engine, fire, GENERAL, logged, logs, mock, outs, ref, runs, sleep, test, until } from "./harness.ts";
+import { cfg, client, DEFAULTS, engine, Engine, fire, GENERAL, logged, logs, mock, outs, ref, runs, say, sleep, test, until } from "./harness.ts";
 const { applyPatch } = await import("../server/config.ts");
 const { parseReplies } = await import("../server/bot.ts");
 
@@ -193,6 +193,60 @@ await test("parser: quotes, missing/truncated closers, unknown and duplicate ids
   assert.deepEqual(p("```xml\n<reply to=10>a\n<reply to=11>i <3 u</rep"), [["10", "a"], ["11", "i <3 u"]]);
   assert.deepEqual(p('<reply to="10">a</reply><reply to="10">x</reply><reply to="99">y</reply>'), [["10", "a"]]);
   assert.deepEqual(p("just a message"), []);
+});
+
+process.stdout.write("\nhuman timing\n");
+const msg = (text: string, more: object = {}) => ({ id: String(Math.random()).slice(2), channel_id: GENERAL, guild_id: "900000000000000001", author: { id: "222222222222222222", username: "bob" }, content: text, mentions: [], ...more }) as any;
+const W = () => cfg.watched[0];
+
+await test("human timing: notice delay within its range, shorter when it was just around, shortest for a ping; reading time by length; capped", { humanTiming: true }, async () => {
+  const sample = (m: any) => Array.from({ length: 300 }, () => engine.humanDelay(W(), [m]));
+  const within = (xs: number[], lo: number, hi: number) => xs.every((x) => x >= lo && x <= hi) && Math.max(...xs) - Math.min(...xs) > (hi - lo) / 3;
+  assert.ok(within(sample(msg("hi")).map((d) => d.notice), 30_000, 300_000), "idle");
+  assert.ok(within(sample(msg("hi", { mentions: [{ id: "111111111111111111" }] })).map((d) => d.notice), 1000, 10_000), "a ping");
+  assert.ok(within(sample(msg("hi", { guild_id: undefined })).map((d) => d.notice), 1000, 10_000), "a DM");
+  await say("back");
+  await sleep(100);
+  assert.ok(within(sample(msg("hi")).map((d) => d.notice), 2000, 20_000), "just around");
+  assert.equal(Math.round(engine.humanDelay(W(), [msg("x".repeat(1250))]).read), 60_000, "250 wpm");
+  cfg.maxWaitSec = 10;
+  const capped = engine.humanDelay(W(), [msg("x".repeat(5000))]);
+  assert.ok(capped.capped && capped.wait <= 10_000);
+});
+
+await test("human timing: idle, it also reads what it missed since it last spoke", { humanTiming: true }, async () => {
+  await fire("carl", "x".repeat(1250), "");
+  await sleep(100);
+  assert.ok(engine.humanDelay(W(), [msg("hi")]).read >= 60_000);
+});
+
+await test("human timing: waits, then answers; ⚡ answers now; logged with the reply", { humanTiming: true, noticeActive: [4, 4] }, async (t) => {
+  const id = (runs.start("r", "", { id: "111111111111111111", names: ["Super"] }, cfg), runs.live()!.id);
+  await fire("bob", "yo");
+  await sleep(500);
+  assert.equal((await t.sent()).length, 0);
+  assert.ok(logged("human timing: a ping, noticed after 2 s"));
+  await engine.replyNow(GENERAL);
+  await until("answered", () => outs().length === 1);
+  const out = (await import("../server/runs.ts")).readEvents(id).find((e) => e.type === "message_out")!;
+  assert.deepEqual([out.noticeMs, out.readMs < 1000], [2000, true]);
+  runs.stop();
+});
+
+await test("human timing: kill switches and pauses cancel the wait at once", { humanTiming: true, noticeActive: [20, 20] }, async (t) => {
+  await fire("bob", "yo");
+  await sleep(200);
+  engine.killAll(true);
+  await until("stopped", () => logged("stopped — not answering"));
+  engine.killAll(false);
+  await fire("alice", "hey");
+  await sleep(200);
+  engine.killChannel(GENERAL);
+  await sleep(100);
+  assert.equal(logs.filter((l) => l.text.includes("stopped — not answering")).length, 2);
+  engine.resumeChannel(GENERAL);
+  await sleep(300);
+  assert.equal((await t.sent()).length, 0);
 });
 
 process.exit();

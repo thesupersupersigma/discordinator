@@ -107,6 +107,12 @@ export interface Config {
   autoSplit: boolean; // cut a long answer the model didn't split itself
   typingWpm: number; // how long the second message and later ones take to type
   typingJitter: number; // ± %
+  humanTiming: boolean; // wait like a person would before answering: noticing it, then reading it
+  noticeActive: [number, number]; // seconds to notice a message, when it spoke there in the last activeMin minutes (pings: half of this)
+  noticeIdle: [number, number]; // …and when it didn't
+  activeMin: number;
+  readWpm: number; // reading speed for what it answers, and what it missed while away
+  maxWaitSec: number; // noticing + reading never take longer than this
   allowEdits: boolean; // the model may edit a message it just sent
   ignoreBots: boolean;
   saveSecrets: boolean;

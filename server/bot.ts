@@ -15,6 +15,8 @@ import { effectivePrompt, promptHash, type RunLog } from "./runs.ts";
 import { personaBlock, personaFor } from "./persona.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const secs = (ms: number) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s` : `${Math.round(ms / 1000)} s`);
+const PING_SCALE = 0.5; // a ping or DM is noticed this much faster than the quick range: there's a notification
 
 const QUEUE_CAP = 5; // direct triggers waiting per channel; a raid can't make it answer more than this
 
@@ -115,6 +117,8 @@ interface Origin {
   reasoningTokens: number | null; // null = not reported
   batch: number;
   agesHidden: boolean; // it answers someone who mentioned being under 18
+  noticeMs?: number; // human timing: how long it took to notice the message, and to read it
+  readMs?: number;
   personaHash: string | null; // logged with it, so runs can be compared per persona version without its text or name
 }
 
@@ -155,6 +159,7 @@ export class Engine {
   private outbox = new Map<string, { t: number; chars: number; to: string | null }[]>(); // per channel: the AI's messages of the last 10 minutes
   private quick = new Map<string, number[]>(); // "channel person" → when they answered the AI faster than a person could, in a row
   private lastAuthor = new Map<string, string>(); // per channel
+  private spokeAt = new Map<string, number>(); // per channel: when the account last said something there, AI or by hand
   private people = new Map<string, Person>(); // recently active, oldest first
   private alerts = new Map<string, Alert>();
   media: Media;
@@ -313,7 +318,7 @@ export class Engine {
     this.wipes++;
     this.echo.clear();
     this.media.wipe();
-    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
+    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.spokeAt, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
     this.emit("drafts", []);
     this.pushLive();
   }
@@ -643,6 +648,7 @@ export class Engine {
 
   private spoke(channelId: string, me: string) {
     this.lastAuthor.set(channelId, me);
+    this.spokeAt.set(channelId, Date.now());
     this.deletedCrisis.delete(channelId);
   }
 
@@ -762,6 +768,23 @@ export class Engine {
     return woken;
   }
 
+  /** Human timing: how long a person would take to notice these messages and read them. `wait` = what's left of that, counted from when they came in. */
+  humanDelay = (w: WatchedChannel, triggers: DMessage[]) => {
+    const cfg = this.getCfg();
+    const me = this.getDc()?.user?.id;
+    const since = this.spokeAt.get(w.id) ?? 0;
+    const active = Date.now() - since < cfg.activeMin * 60_000;
+    const direct = triggers.some((t) => !t.guild_id || t.mentions?.some((u) => u.id === me) || t.referenced_message?.author?.id === me);
+    const [lo, hi] = direct || active ? cfg.noticeActive : cfg.noticeIdle;
+    const notice = (lo + (hi - lo) * Math.random() ** 2) * 1000 * (direct ? PING_SCALE : 1); // mostly near the short end
+    const scrolled = active ? [] : [...this.seen.values()].filter((m) => m.channel_id === w.id && this.arrived(m) > since && !triggers.includes(m)); // what it missed while away
+    const chars = [...triggers, ...scrolled].reduce((n, m) => n + this.text(m).length, 0);
+    const read = (chars * 60_000) / (cfg.readWpm * 5);
+    const total = Math.min(notice + read, cfg.maxWaitSec * 1000);
+    const from = Math.min(...triggers.map((t) => this.arrived(t) || Date.now()));
+    return { notice, read, direct, capped: total < notice + read, wait: from + total - Date.now() };
+  };
+
   /** One worker per channel: do `first` (if any), then keep answering whoever queued up meanwhile. */
   private async work(w: WatchedChannel, first?: () => Promise<void>) {
     if (this.busy.has(w.id)) return; // the running worker will get to the queue
@@ -791,6 +814,18 @@ export class Engine {
     const signal = job.ctrl.signal;
     this.inflight.add(job);
     try {
+      let timing: Pick<Origin, "noticeMs" | "readMs"> = {};
+      if (triggers && this.getCfg().humanTiming) {
+        const d = this.humanDelay(w, triggers);
+        timing = { noticeMs: Math.round(d.notice), readMs: Math.round(d.read) };
+        if (d.wait > 1000) {
+          this.log("info", `human timing: ${d.direct ? "a ping, " : ""}noticed after ${secs(d.notice)} + ${secs(d.read)} reading${d.capped ? `, capped at ${secs(this.getCfg().maxWaitSec * 1000)}` : ""}: answering in ${secs(d.wait)} (⚡ answers now)`);
+          await this.wait(w.id, d.wait);
+        }
+        if (signal.aborted || !this.mayAutoReply(w)) return this.log("info", `stopped — not answering in ${channelLabel(w)}`);
+        triggers = triggers.filter((t) => !this.userKilled(t.author.id));
+        if (!triggers.length) return;
+      }
       const cfg = this.getCfg();
       const dc = this.getDc();
       if (!dc?.user) throw new Error("Not connected to Discord");
@@ -954,7 +989,7 @@ export class Engine {
         const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden, personaHash: persona ? promptHash(persona.text) : null };
+        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden, personaHash: persona ? promptHash(persona.text) : null, ...timing };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),

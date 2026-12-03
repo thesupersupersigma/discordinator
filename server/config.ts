@@ -39,6 +39,12 @@ export const DEFAULTS: Config = {
   autoSplit: false,
   typingWpm: 70,
   typingJitter: 30,
+  humanTiming: true,
+  noticeActive: [2, 20],
+  noticeIdle: [30, 300],
+  activeMin: 5,
+  readWpm: 250,
+  maxWaitSec: 360,
   allowEdits: true,
   ignoreBots: true,
   saveSecrets: false,
@@ -299,6 +305,21 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "typingWpm":
         next.typingWpm = num(v, 20, 200, cfg.typingWpm);
         break;
+      case "noticeActive":
+      case "noticeIdle": {
+        const [lo, hi] = Array.isArray(v) ? v.map((x) => num(x, 0, 3600, NaN)) : [NaN, NaN];
+        if (!Number.isNaN(lo) && !Number.isNaN(hi)) next[k] = [Math.min(lo, hi), Math.max(lo, hi)];
+        break;
+      }
+      case "activeMin":
+        next.activeMin = num(v, 0, 120, cfg.activeMin);
+        break;
+      case "readWpm":
+        next.readWpm = num(v, 50, 2000, cfg.readWpm);
+        break;
+      case "maxWaitSec":
+        next.maxWaitSec = num(v, 0, 3600, cfg.maxWaitSec);
+        break;
       case "typingJitter":
         next.typingJitter = num(v, 0, 80, cfg.typingJitter);
         break;
@@ -386,6 +407,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "autoSplit":
       case "allowEdits":
       case "typingSim":
+      case "humanTiming":
       case "replyAsReply":
       case "ignoreBots":
       case "saveSecrets":

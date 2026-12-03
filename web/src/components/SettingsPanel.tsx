@@ -164,7 +164,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           />
         </Field>
         <Slider label="Cooldown per channel" value={c.cooldownSec} min={0} max={300} unit="s" onCommit={(v) => set({ cooldownSec: v })} />
-        <Slider label="Reply chance" value={c.replyChance} min={0} max={100} unit="%" onCommit={(v) => set({ replyChance: v })} hint="Only for ordinary messages in “Anything” mode. Pings, replies to you and DMs are always answered." />
+        <Slider label="Reply chance" value={c.replyChance} min={0} max={100} unit="%" onCommit={(v) => set({ replyChance: v })} hint="Only for ordinary messages in “Anything” mode: the rest it “misses”. Pings, replies to you and DMs are always answered." />
         <Slider label="Context messages" value={c.contextMessages} min={5} max={100} onCommit={(v) => set({ contextMessages: v })} />
         <Slider label="Max reply tokens" value={c.maxTokens} min={50} max={1500} step={10} onCommit={(v) => set({ maxTokens: v })} />
         <div className="toggles">
@@ -177,6 +177,18 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
             <Slider label="Most messages per reply" value={c.maxParts} min={2} max={8} onCommit={(v) => set({ maxParts: v })} />
             <Slider label="Typing speed" value={c.typingWpm} min={20} max={200} step={5} unit=" WPM" onCommit={(v) => set({ typingWpm: v })} hint="For the second message and later ones, while fake typing is on." />
             <Slider label="Typing randomness" value={c.typingJitter} min={0} max={80} step={5} unit="%" onCommit={(v) => set({ typingJitter: v })} />
+          </>
+        )}
+        <Switch checked={c.humanTiming} onChange={(v) => set({ humanTiming: v })} label="Human timing" hint="Waits like a person before answering: noticing the message (quicker when it spoke there lately, quickest for pings and DMs), then reading it. ⚡ answers right away." />
+        {c.humanTiming && (
+          <>
+            <Slider label="Notices it, when it was just around: from" value={c.noticeActive[0]} min={0} max={60} unit=" s" onCommit={(v) => set({ noticeActive: [v, Math.max(v, c.noticeActive[1])] })} hint="Pings and DMs: half of this range." />
+            <Slider label="…to" value={c.noticeActive[1]} min={0} max={120} unit=" s" onCommit={(v) => set({ noticeActive: [Math.min(v, c.noticeActive[0]), v] })} />
+            <Slider label="…when it wasn't: from" value={c.noticeIdle[0]} min={0} max={600} step={5} unit=" s" onCommit={(v) => set({ noticeIdle: [v, Math.max(v, c.noticeIdle[1])] })} />
+            <Slider label="…to" value={c.noticeIdle[1]} min={0} max={1800} step={10} unit=" s" onCommit={(v) => set({ noticeIdle: [Math.min(v, c.noticeIdle[0]), v] })} />
+            <Slider label="“Just around” means it spoke there within" value={c.activeMin} min={0} max={60} unit=" min" onCommit={(v) => set({ activeMin: v })} />
+            <Slider label="Reading speed" value={c.readWpm} min={50} max={1000} step={10} unit=" WPM" onCommit={(v) => set({ readWpm: v })} hint="For what it answers, and when it wasn't around, what it missed." />
+            <Slider label="Longest wait before it answers" value={c.maxWaitSec} min={0} max={1800} step={10} unit=" s" onCommit={(v) => set({ maxWaitSec: v })} />
           </>
         )}
         <Field label="Loop breaker" hint="Pauses the channel and alerts you, so two AI-run accounts can't keep answering each other.">
