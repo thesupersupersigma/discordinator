@@ -629,7 +629,8 @@ const messyRun = () => {
   runs.configChange(cfg, { ...cfg, watched: [], aiTag: "by Sarah", cooldownSec: 9 });
   return id;
 };
-const LEAKS = /sarah|millerson|\bsaz|\bbobs?\b|b\.o\.b|\$\$\$|\bzed\b|\bsuper\b|supersigma|grudge|sigma squad|\d{15,}|\u{1D419}|\u200b/iu;
+// \d{17,}: a Discord id is 17-19 digits, while a 16-character hash can start with 15 digits by chance (about 1 run in 50)
+const LEAKS = /sarah|millerson|\bsaz|\bbobs?\b|b\.o\.b|\$\$\$|\bzed\b|\bsuper\b|supersigma|grudge|sigma squad|\d{17,}|\u{1D419}|\u200b/iu;
 
 await test("export: no raw id or name is left anywhere, with text", {}, () => {
   const id = messyRun();
@@ -680,7 +681,7 @@ await test("export: a real run through the engine leaves nothing behind either",
   await until("2 sends", () => outs().length === 2);
   const dir = exportRun(id, true);
   const all = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")).join().replaceAll(id, "");
-  assert.ok(!/\bbob|alice|\bsuper|\d{15,}/i.test(all), all.match(/.{60}(\bbob|alice|\bsuper|\d{15,}).{20}/i)?.[0]);
+  assert.ok(!/\bbob|alice|\bsuper|\d{17,}/i.test(all), all.match(/.{60}(\bbob|alice|\bsuper|\d{17,}).{20}/i)?.[0]); // 17: see LEAKS
 });
 
 /** Bob answers each AI message in a DM, `lateMs` after it went out (time is moved forward instead of waited). */
