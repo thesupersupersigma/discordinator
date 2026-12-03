@@ -65,6 +65,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 - **Alerts** for someone saying they're under 18, DMs during a run (when turned off) and replies the filter dropped.
 - **Under 18 → stop answering them** (on by default, **Alerts** card): they go on your kill list, and a reply already being written to them is dropped. The alert has a **Keep answering** button, which lasts until they say it again.
 - A reply to a possible crisis message (self-harm, abuse, medical emergency) is never sent automatically. It waits in Drafts for you.
+- **Loop breaker** (**Behaviour** card): if someone answers the AI faster than a person could read its message and type theirs, 6× in a row within 5 min (probably another AI-run account), or the AI sends 20 messages in one channel within 10 min, that channel pauses and you're alerted. Resume from the banner.
 
 ### Runs
 The **Experiment** card starts and stops a named run. While one is active, messages, replies (with model, prompt version and timing), alerts and setting changes in watched channels are logged to `data/runs/` on your PC (gitignored, no token or keys). A run keeps going across restarts. **Export** writes an anonymized JSON, CSV and summary next to it: ids are hashed, names become "User 1…N". It can't know every nickname, so read it before sharing it.
@@ -114,7 +115,24 @@ Both off by default. When on, a model you pick reads the new messages of your wa
 - Files: `data/servers/<id>/` (`server.md`, `people/`) and `data/dms/<id>/`. Edit in the panel, the `.md` files are only for reading.
 
 ### Deleting data
-**Data** → **Delete all data** (type `delete`) stops the AI and any run and deletes everything under `data/`, drafts, the activity log, and the kill and don't-remember lists. Settings and keys stay unless you tick the boxes. You can also delete one run, one server's folder or the media cache. It doesn't delete anything on Discord or at your AI providers.
+**Data** → **Delete all data** (type `delete`, any case) stops the AI and any run and deletes everything under `data/` (persona sheets only if you tick it), drafts, the activity log, and the kill and don't-remember lists. Settings and keys stay unless you tick the boxes. You can also delete one run, one server's folder or the media cache. It doesn't delete anything on Discord or at your AI providers.
+
+### Persona
+**Persona** card: sheets the account plays, in `data/personas/<name>.md`, one per server (all DMs share one). **New** starts from a template: nickname/vibe, age range, timezone, hobbies, opinions, backstory, typing quirks, things it never talks about. Empty fields are left out of the prompt. The age must be 18+ or left empty: an under-18 age is refused. The timezone is the schedule's.
+- **What it said about itself:** when server profiles or notes are on, the same pass also notes what the account said about itself there ("mains Sova", "lives in Ohio") in `self.json`, and the model gets them next to the persona so it doesn't contradict itself. They aren't cut like notes on people, but never an age under 18 or anything about being an AI. One that contradicts the persona sheet is flagged and left out: the sheet wins. Edit or delete them in the server's entry in **Server profiles & notes**.
+- Neither is ever in an export (runs only log a hash of the sheet, to compare personas). **Delete all data** takes the self-facts always, and the persona sheets only when you tick that box.
+
+### Human timing
+On by default (**Behaviour** card). Before answering it waits as long as a person would to notice the message (2–20 s when it spoke in that channel in the last 5 min, 30 s–5 min when it didn't, half the quick range for pings and DMs), plus the time to read it, and when it was away, what it missed. Counted from when the message came in, capped at 6 min, all sliders. The log says how long; ⚡ answers right away and the kill switches cancel the wait. A "missed" message is the reply-chance roll. Typing time comes on top, as before.
+
+### Schedule
+Off by default (**Schedule** card). A weekly grid of the hours it's around, in each server's persona timezone (or this PC's), shifted by up to ±20 min every day, with an optional chance of a day off. Outside them it doesn't answer on its own. Pings and DMs that come in meanwhile are answered when it's back if they're at most 2 h old (the model is told how long ago they were sent), older ones are dropped. ⚡ and what you do yourself ignore the schedule. Runs log when it comes and goes.
+- **Set my status to match** (off by default): online while around, idle near the edges, invisible while away. It changes the account's status everywhere, it's a user account. While it's off the status is never touched.
+
+### Lurker mode
+Off by default (**Lurker mode** card), per channel, in **Pinged** mode. While it's around and a conversation is busy (4+ messages from 2+ people in 5 min), each message has a small chance (5%) that it chimes in uninvited, at most once per 30 min per channel. The model is told it's joining uninvited and should SKIP unless it has something to add.
+- **Reactions** (off by default): the model may react with `<react to="ID">😂</react>` instead of writing, or as well, in any reply. Only plain emoji, or the server's own custom emoji it has seen used there. The filter, kill switches and pauses apply; not in Drafts mode. In lurker mode it also sometimes (10%) only reacts.
+- Runs tag what lurking did (`trigger: "lurk"` / `"react"`) and the summary counts chime-ins, SKIPs, messages and reactions, to compare detection with and without lurking.
 
 ### System prompts
 **Personality** has two tabs. **Default** is used by every model without its own prompt. **This model** shows what the selected model uses: *Customize for this model* copies the default in so you can change it, *Reset to default* removes it.
@@ -192,7 +210,9 @@ server/
   ffmpeg.ts    optional: frames and sound out of videos and GIFs
   filter.ts    n-word / blocked-word output filter
   echo.ts      debug echo into Discord
-  memory.ts    server profiles and notes on people
+  memory.ts    server profiles, notes on people, what the account said about itself
+  persona.ts   persona sheets
+  schedule.ts  weekly schedule
   private.ts   what never goes into a note
   data.ts      the data/ folder · wipe.ts  Delete all data
   suspicion.ts rules for messages about it being an AI, and when to pause

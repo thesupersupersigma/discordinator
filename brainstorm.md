@@ -649,6 +649,58 @@ optional "scan this address".
   budget on top when no level is set (a set level already got it in `ai.ts`). Also seen live: a
   model marked "can see pictures" that can't (DeepSeek v4.1 flash) silently ignores them.
 
+### 1.27 Task 09 built: how 0 + A–D work — 2026-12-03
+**Cut before building (Super, asked up front):** "Start a topic" (unprompted openers in quiet channels) is **not built**:
+it needed its own idle timer and daily cap, and cold posts are the most noticeable thing a lurker does. Everything else is.
+- **0. Fixes.** "Type delete" accepts any case (panel and server; it was the only typed confirmation). Own edits: `edited()`
+  already returned for them (own messages never go into `seen`), now said explicitly. **Loop breaker:** ping-pong =
+  someone answers the AI's last message *to them*, right after it, faster than `1.5 s + its length at 25 chars/s + theirs
+  at 10 chars/s` *and* within `loopFastSec` (8 s), `loopReplies` (6) times in a row within `loopWindowMin` (5); a slow
+  answer resets it. Rate cap = `rateCap` (20) AI messages per channel per 10 min, counted per part. Both: pause
+  (normal resume), `loop` alert with resume/takeover buttons, `guardrail: loop` + `pause reason: loop` in runs.
+  A fast human answering "lol" 3 s later doesn't trip it (tested); a bot answering long messages instantly does.
+- **A. Persona.** `server/persona.ts`, files in `data/personas/`, `config.personas` = guild id (or `dm`) → name. Injected
+  right after the owner's prompt, empty template fields dropped. Age: the "Age" line with any number < 18 or words like
+  teen/kid/school is refused, and so is a first-person "im 15" anywhere (the existing minor detector); a timezone must be
+  a real IANA name. Runs log `personaHash` (hash of the sheet) on each message, never the name or text, so exports stay
+  clean and persona versions can be compared.
+  - **Self-facts** come from the existing summarizer pass (so only while profiles or notes are on): it now also reads the
+    account's own messages unfiltered (other people's are still filtered before reading) and gets the persona sheet, and
+    answers `"self": [...]`, with `{"fact", "against"}` for a contradiction. Kept: anything except an age under 18 (wider
+    word list than for personas), bot/AI/human talk, contact info/crisis, blocked words, people on the lists, and
+    private topics *about named others*. Max 40 per server, deduped. Conflicting ones are shown flagged and not given to
+    the model. The owner edits/deletes them in the memory card (an edit clears the flag). Forgetting someone also drops
+    self-facts that name them. Delete all data: `self.json` always, persona sheets only with the new box.
+  - Not done: re-checking old self-facts when the persona sheet changes later (they keep their old flag).
+- **B. Human timing** (`humanTiming`, **on** by default; the test harness turns it off like `stopMinors`). One wait
+  before generating, counted from when the message came in: notice (active range 2–20 s if the account spoke there in the
+  last `activeMin` = 5 min, else 30–300 s, skewed to the short end; pings/DMs = active range × 0.5) + reading
+  (`readWpm` 250, of the triggers, plus, when idle, the other people's messages since it last spoke), capped at
+  `maxWaitSec` 360. Uses the existing `wait()`, so ⚡ answers at once and ■/pause/kill wake it and drop the reply. Logged
+  as a line and as `noticeMs`/`readMs` on `message_out`. "Missed it" = the existing reply-chance roll, not a second dice.
+- **C. Schedule** (`schedule`, off by default; `server/schedule.ts`). 7 × 24 grid, in each channel's persona timezone (or
+  the PC's). Each day gets one seeded shift (± `scheduleJitterMin`) and a seeded day-off roll, so it's stable within a day
+  and different between days. Away: ordinary messages are skipped; pings/DMs kept (max 5 per channel) and, on the
+  30-second tick that finds it back, answered if ≤ `awayMaxAgeMin` (120) old, with "It was sent N ago, while you were
+  away." in the prompt; older ones dropped with a log line. ⚡ and drafts ignore it. Runs: `schedule` events (`online`,
+  `away`, `away_kept`, `late`, `dropped`).
+  - **Presence** (off by default): gateway op 3, online / idle (within 15 min of an edge) / invisible, sent only on a
+    change and again after a new session. With the toggle off, or the schedule off, op 3 is never sent (tested). Turning
+    it off leaves the last status as it was; the panel says so.
+- **D. Lurker** (`lurk` = channel ids, servers only, **Pinged** mode only). Chime-in: while around, not busy, past the
+  cooldown, ≥ `lurkMinMessages` (4) from 2+ people in `lurkWindowMin` (5), at most once per `lurkEveryMin` (30) per
+  channel, roll `lurkChance` (5%). The model gets "joining uninvited… SKIP unless". **Reactions** (`reactions`, off by
+  default): `<react to="ID">emoji</react>`, ids shown in the chat lines while it's on; without `to=` it's the message
+  being answered. Only RGI emoji or custom emoji seen in that server's messages (name looked up, so a made-up id can't be
+  used); the filter checks the emoji name; at most 3 per answer; not on own/killed/deleted messages; not in Drafts mode
+  or on a crisis. Markers inside thinking never count (thinking is cut before). With reactions on, lurker mode also has
+  `lurkReactChance` (10%) of reaction-only. Runs: `lurk` events (`kind`, `skipped`), `reaction` events (`trigger`
+  reply/lurk/react), `trigger: "lurk"` on messages, and `summary.lurk` {chimeIns, skips, messagesOut, reactions}.
+- **Tested** (offline, `npm test` all green; typecheck + build pass): every "Done when" item except the topic starter.
+  Not tested against real Discord or a real model: presence op 3 and the reactions endpoint are only checked against the
+  mock. Found on the way: "queue is capped at 5" and "filter is per answer" in `test-queue.ts`, and "global kill…" in
+  `test-experiment.ts`, fail now and then on this PC, also at the commit before this task (timing; not fixed).
+
 ## 2. Under Consideration
 
 - **Style cloning** — pull your own recent messages from the channel and feed
@@ -661,6 +713,7 @@ optional "scan this address".
   → 2026-12-01: built, see 1.16.
 - **Reactions** — let the model react with an emoji instead of (or as well
   as) replying.
+  → 2026-12-03: built, see 1.27.
 - **Packaging** — single-exe via Node SEA or a Tauri wrapper so it runs
   without `npm install`.
 - **Channel permission filtering** — hide channels you can't read (needs
@@ -787,6 +840,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-03**: Task 09 built (1.27): loop breaker + fixes, persona sheets + self-facts, human timing, weekly schedule +
+  optional presence, lurker chime-in + reactions. "Start a topic" cut by Super before building.
 
 - **2026-12-03**: Task 09 gains Part 0 (delete-confirm case, loop breaker,
   own-edit suspicion fix).
