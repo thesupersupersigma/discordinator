@@ -192,7 +192,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
       const text = process.env.MOCK_CAPTION ?? "a cat staring at a laptop";
       return answer(text);
     }
-    if (/You keep short notes/.test(JSON.stringify([body.system, body.messages[0]]))) {
+    if (/You keep short notes|You check what an account said/.test(JSON.stringify([body.system, body.messages[0]]))) {
       summaries.push(body);
       if (process.env.MOCK_DELAY_MS) await sleep(Number(process.env.MOCK_DELAY_MS), init?.signal);
       const text = process.env.MOCK_NOTES ?? '{"server":{"about":"A server about Roblox games."},"people":{"P1":{"into":"Roblox."}}}';

@@ -588,6 +588,28 @@ await test("self-facts: extracted from what the account said, not stripped like 
   engine.dontRemember(BOB, false);
 });
 
+await test("self-facts: editing the persona checks them again; new conflicts are flagged and left out, old ones cleared", ON, async () => {
+  clean();
+  savePersona("Kai", KAI);
+  cfg.personas = { [GUILD]: "Kai" };
+  engine.memory.setSelf("servers", GUILD, [{ text: "has a dog named Rex", conflict: "the sheet says no pets" }, { text: "mains Sova", conflict: null }, { text: "lives in Ohio", conflict: null }]);
+  savePersona("Kai", KAI.replace("Backstory:", "Backstory: lives in Texas, has a dog"));
+  notes({ against: { 3: "the sheet says Texas" } });
+  await engine.memory.recheckSelf("Kai");
+  const said = await lastAsked();
+  assert.ok(said.includes("lives in Texas, has a dog") && said.includes("3. lives in Ohio"), "it gets the edited sheet and the numbered facts");
+  assert.deepEqual(json("self.json"), [{ text: "has a dog named Rex", conflict: null }, { text: "mains Sova", conflict: null }, { text: "lives in Ohio", conflict: "the sheet says Texas" }]);
+  assert.ok(logged("1 thing the account said about itself now contradicts it") && logged("1 no longer contradicts it"));
+  const self = engine.memory.selfBlock(cfg.watched[0]);
+  assert.ok(self.includes("Rex") && !self.includes("Ohio"), "the sheet wins");
+  // a sheet no server uses asks nothing
+  const before = (await asked()).length;
+  savePersona("Other", KAI);
+  await engine.memory.recheckSelf("Other");
+  assert.equal((await asked()).length, before);
+  deletePersona("Other");
+});
+
 await test("self-facts and persona: Delete all data takes self-facts always, persona sheets only when ticked", ON, async () => {
   savePersona("Kai", KAI);
   cfg.personas = { [GUILD]: "Kai" };

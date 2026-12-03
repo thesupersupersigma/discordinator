@@ -353,8 +353,13 @@ const routes: [string, RegExp, Handler][] = [
 
   ["POST", /^\/api\/personas\/(save|delete)$/, async (req, res, [what]) => {
     const { name, text } = await readBody(req);
-    if (what === "save") savePersona(name, text);
-    else {
+    if (what === "save") {
+      savePersona(name, text);
+      void engine.memory.recheckSelf(String(name).trim()).then(
+        () => broadcast("state", state()), // the Memory card reloads on it
+        (e: Error) => engine.log("warn", `couldn't check what the account said about itself against the edited persona: ${e.message}`),
+      );
+    } else {
       deletePersona(String(name));
       setCfg({ ...cfg, personas: Object.fromEntries(Object.entries(cfg.personas).filter(([, n]) => n !== name)) });
       broadcast("state", state());
