@@ -274,33 +274,39 @@ function mediaOf(q: URLSearchParams, id: string) {
   };
 }
 
+/** A message from someone else, delivered over the fake gateway before this returns. The tests call it directly: over HTTP, a slow
+ *  round trip could let a model answer land between two messages the test meant to arrive together. */
+G.__fire = (q: URLSearchParams) => {
+  const author = USERS[q.get("from") ?? "bob"] ?? USERS.bob;
+  const mention = q.get("mention") === "1";
+  const reply = q.get("reply") === "1";
+  const channel = q.get("channel") ?? "general";
+  const myLast = history.find((m) => m.author.id === ME.id && m.channel_id === (CHANNELS[channel] ?? GENERAL));
+  const id = String(nextId++);
+  const msg = {
+    id,
+    channel_id: CHANNELS[channel] ?? GENERAL,
+    ...(channel === "dm" ? {} : { guild_id: GUILD, member: { nick: q.get("nick") } }),
+    author,
+    content: (mention ? `<@${ME.id}> ` : "") + (q.get("text") ?? "bro what's the best roblox game"),
+    mentions: mention ? [ME] : [],
+    type: reply ? 19 : 0,
+    ...(reply && myLast ? { mentions: [ME], referenced_message: myLast, message_reference: { message_id: myLast.id } } : {}),
+    ...mediaOf(q, id),
+  };
+  const late = q.get("late") ? msg.embeds : null;
+  if (late) msg.embeds = [];
+  history.unshift(msg);
+  // a copy, like on the wire: what the app does to it can't change the history
+  G.__ws?.push({ op: 0, t: "MESSAGE_CREATE", s: ++seq, d: structuredClone(msg) });
+  if (late) setTimeout(() => (msg.embeds = late), 600);
+  return id;
+};
+
 createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   if (u.pathname === "/fire") {
-    const author = USERS[u.searchParams.get("from") ?? "bob"] ?? USERS.bob;
-    const mention = u.searchParams.get("mention") === "1";
-    const reply = u.searchParams.get("reply") === "1";
-    const channel = u.searchParams.get("channel") ?? "general";
-    const myLast = history.find((m) => m.author.id === ME.id && m.channel_id === (CHANNELS[channel] ?? GENERAL));
-    const id = String(nextId++);
-    const msg = {
-      id,
-      channel_id: CHANNELS[channel] ?? GENERAL,
-      ...(channel === "dm" ? {} : { guild_id: GUILD, member: { nick: u.searchParams.get("nick") } }),
-      author,
-      content: (mention ? `<@${ME.id}> ` : "") + (u.searchParams.get("text") ?? "bro what's the best roblox game"),
-      mentions: mention ? [ME] : [],
-      type: reply ? 19 : 0,
-      ...(reply && myLast ? { mentions: [ME], referenced_message: myLast, message_reference: { message_id: myLast.id } } : {}),
-      ...mediaOf(u.searchParams, id),
-    };
-    const late = u.searchParams.get("late") ? msg.embeds : null;
-    if (late) msg.embeds = [];
-    history.unshift(msg);
-    // a copy, like on the wire: what the app does to it can't change the history
-    G.__ws?.push({ op: 0, t: "MESSAGE_CREATE", s: ++seq, d: structuredClone(msg) });
-    if (late) setTimeout(() => (msg.embeds = late), 600);
-    res.end(JSON.stringify({ fired: msg.id }));
+    res.end(JSON.stringify({ fired: G.__fire(u.searchParams) }));
     return;
   }
   if (u.pathname === "/say") {
