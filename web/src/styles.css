@@ -208,6 +208,11 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .chan-icon { display: grid; opacity: 0.8; }
 .chan-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chan-eye { display: grid; }
+.chan-row { display: flex; align-items: center; gap: 2px; }
+.chan-row .chan { min-width: 0; }
+.chan-rec { flex: none; }
+.chan-rec.on, .rec-dot { color: var(--err); }
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); flex: none; }
 .chan.watched .chan-eye { color: var(--ok); }
 .skeleton { background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%); background-size: 200% 100%; animation: sk 1.3s ease-in-out infinite; }
 .chan.skeleton { height: 26px; margin: 6px 0; }

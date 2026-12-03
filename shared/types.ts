@@ -57,6 +57,7 @@ export interface Person {
 /** Everything that changes with each message; pushed as one SSE event. */
 export interface Live {
   run: LiveRun | null;
+  recording: string[]; // channels with a recording going
   alerts: Alert[];
   people: Person[]; // recently active, newest first
   echoRisk: boolean; // the debug echo would post where people of the active run can read it
@@ -263,6 +264,7 @@ export interface Deleted {
 /** What "Delete all data" got rid of. */
 export interface Wiped extends Deleted {
   runs: number;
+  recordings: number;
   servers: number; // and DMs
   people: number;
   drafts: number;

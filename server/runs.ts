@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { Config, Deleted, EventType, LiveRun, PublicConfig, RunInfo, RunSummary, SuspicionLevel, TimelineItem } from "../shared/types.ts";
 import { publicConfig, SECRET_KEYS } from "./config.ts";
 import { DATA, erase } from "./data.ts";
+import { Recordings } from "./recordings.ts";
 
 const DIR = join(DATA, "runs");
 
@@ -131,9 +132,11 @@ export class RunLog {
   private run: RunFile | null = null;
   private tally: Tally | null = null;
   private onError: (text: string) => void;
+  readonly rec: Recordings; // per-channel recordings get the same events, run or not
 
   constructor(onError: (text: string) => void) {
     this.onError = onError;
+    this.rec = new Recordings(onError);
   }
 
   get active() {
@@ -190,6 +193,7 @@ export class RunLog {
 
   /** No-op outside a run. With `prompt`, ties the event to that exact prompt text. */
   event(type: EventType, channelId: string | null, data: Record<string, unknown>, prompt?: string) {
+    this.rec.event(type, channelId, data, prompt === undefined ? undefined : promptHash(prompt));
     if (!this.run || !this.tally) return;
     const e: RunEvent = { t: Date.now(), runId: this.run.id, channelId, type, ...data };
     try {
@@ -206,6 +210,7 @@ export class RunLog {
   }
 
   configChange(from: Config, to: Config) {
+    this.rec.keep(to.watched);
     if (!this.run) return;
     const changes: Record<string, unknown> = {};
     for (const k of Object.keys(to) as (keyof Config)[]) {

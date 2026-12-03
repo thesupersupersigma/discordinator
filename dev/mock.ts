@@ -14,6 +14,7 @@
 // API key "bad-key" → the provider's /models answers 401.
 //   curl "localhost:7999/edit?id=12&text=yo"               → someone edits that message
 //   curl "localhost:7999/delete?id=12"                     → someone deletes it (ids=12,13 → a moderator deletes several)
+//   curl localhost:7999/drop                               → the gateway drops; what happens meanwhile is replayed on resume
 //   curl "localhost:7999/say?text=yo"                      → you type that yourself in the Discord app (channel= too)
 //
 // MOCK_BODY="a\n|||\nb" → what each reply says (inside the <reply> blocks too, unlike MOCK_TEXT).
@@ -244,6 +245,14 @@ class FakeWS extends EventTarget {
       G.__ws = this;
       setTimeout(() => this.push({ op: 0, t: "READY", s: 1, d: { session_id: "s", resume_gateway_url: "wss://x", user: ME } }), 20);
     }
+    if (p.op === 6) { // resume after /drop: replay what was missed, like Discord does
+      const held: unknown[] = G.__ws?.held ?? [];
+      G.__ws = this;
+      setTimeout(() => {
+        this.push({ op: 0, t: "RESUMED", s: ++seq, d: {} });
+        for (const e of held) this.push(e);
+      }, 20);
+    }
     if (p.op === 3) (G.__presence ??= []).push(p.d.status);
     if (p.op === 1) setTimeout(() => this.push({ op: 11, d: null, s: null, t: null }), 5);
   }
@@ -322,6 +331,13 @@ createServer((req, res) => {
     const [first] = history.filter((m) => ids.includes(m.id));
     for (const id of ids) history.splice(history.findIndex((m) => m.id === id), 1);
     G.__ws?.push(ids.length > 1 ? { op: 0, t: "MESSAGE_DELETE_BULK", s: ++seq, d: { ids, channel_id: first.channel_id } } : { op: 0, t: "MESSAGE_DELETE", s: ++seq, d: { id: ids[0], channel_id: first.channel_id } });
+    res.end("{}");
+    return;
+  }
+  if (u.pathname === "/drop") {
+    const ws = G.__ws;
+    G.__ws = { held: [] as unknown[], push(e: unknown) { this.held.push(e); } }; // nobody's connected: keep it for the resume
+    ws?.dispatchEvent(Object.assign(new Event("close"), { code: 1006, reason: "dropped" }));
     res.end("{}");
     return;
   }

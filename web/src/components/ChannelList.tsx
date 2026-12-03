@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AtSign, Eye, EyeOff, Hash, Megaphone, Search, Users, Volume2 } from "lucide-react";
+import { AtSign, Circle, Eye, EyeOff, Hash, Megaphone, Search, Users, Volume2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { ChannelInfo, WatchedChannel } from "../../../shared/types.ts";
 
@@ -16,13 +16,17 @@ export function ChannelList({
   channels,
   error,
   watched,
+  recording,
   onToggle,
+  onRecord,
 }: {
   title: string;
   channels: ChannelInfo[] | null;
   error: string | null;
   watched: WatchedChannel[];
+  recording: string[];
   onToggle: (c: ChannelInfo, on: boolean) => void;
+  onRecord: (c: ChannelInfo, on: boolean) => void;
 }) {
   const [q, setQ] = useState("");
   const watchedIds = new Set(watched.map((w) => w.id));
@@ -64,9 +68,10 @@ export function ChannelList({
             {g.items.map((c) => {
               const on = watchedIds.has(c.id);
               const delay = Math.min(i++ * 0.012, 0.4);
+              const rec = recording.includes(c.id);
               return (
+                <div key={c.id} className="chan-row">
                 <motion.button
-                  key={c.id}
                   className={`chan ${on ? "watched" : ""}`}
                   onClick={() => onToggle(c, !on)}
                   initial={{ opacity: 0, x: -8 }}
@@ -81,6 +86,12 @@ export function ChannelList({
                     {on ? <Eye size={15} /> : <EyeOff size={15} />}
                   </motion.span>
                 </motion.button>
+                {on && c.type !== 1 && c.type !== 3 && ( // a sibling, not inside the row's button: a click here never toggles watching
+                  <button className={`icon-btn chan-rec ${rec ? "on" : ""}`} aria-pressed={rec} aria-label={`${rec ? "Stop recording" : "Record"} #${c.name}`} title={rec ? "Stop recording this channel" : "Start a study recording of this channel"} onClick={() => onRecord(c, !rec)}>
+                    <Circle size={12} fill={rec ? "currentColor" : "none"} />
+                  </button>
+                )}
+                </div>
               );
             })}
           </div>
