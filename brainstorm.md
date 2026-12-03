@@ -616,6 +616,11 @@ optional "scan this address".
 - **Lurker mode** (off by default): chime in on active conversations,
   reactions (server's own emoji or unicode only), optional topic starter
   with a daily cap; all tagged in runs to compare detection with/without.
+- Update (2026-12-03): Part 0 added from testing: "type delete" accepts any
+  case; a **loop breaker** (ping-pong detector + per-channel rate cap, pause
+  + alert), after a tester saw it "talking to itself" in a DM (most likely
+  two AI-run accounts answering each other); own edits skip the suspicion
+  tracker.
 
 ---
 
@@ -782,6 +787,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-03**: Task 09 gains Part 0 (delete-confirm case, loop breaker,
+  own-edit suspicion fix).
 
 - **2026-12-01 (night)**: Task 09 written (1.25: persona, timing, schedule,
   lurker mode).
