@@ -672,6 +672,7 @@ it needed its own idle timer and daily cap, and cold posts are the most noticeab
     the model. The owner edits/deletes them in the memory card (an edit clears the flag). Forgetting someone also drops
     self-facts that name them. Delete all data: `self.json` always, persona sheets only with the new box.
   - Not done: re-checking old self-facts when the persona sheet changes later (they keep their old flag).
+    → 2026-12-03: done in Task 11 (1.28).
 - **B. Human timing** (`humanTiming`, **on** by default; the test harness turns it off like `stopMinors`). One wait
   before generating, counted from when the message came in: notice (active range 2–20 s if the account spoke there in the
   last `activeMin` = 5 min, else 30–300 s, skewed to the short end; pings/DMs = active range × 0.5) + reading
@@ -700,6 +701,7 @@ it needed its own idle timer and daily cap, and cold posts are the most noticeab
   Not tested against real Discord or a real model: presence op 3 and the reactions endpoint are only checked against the
   mock. Found on the way: "queue is capped at 5" and "filter is per answer" in `test-queue.ts`, and "global kill…" in
   `test-experiment.ts`, fail now and then on this PC, also at the commit before this task (timing; not fixed).
+  → 2026-12-03: fixed in Task 11 (1.28), a test-harness race, not an app bug.
 
 ### 1.28 Task 11: flaky tests + self-facts re-check — 2026-12-03
 `prompts/11_flaky_tests.md` (Task 10 number stays with ChatGPT's recordings
@@ -707,6 +709,36 @@ idea). Three tests flake on Super's PC (queue cap, filter-per-answer, global
 kill), two of them since before Task 09. Fix the causes (timers, shared mock
 state, unseeded randomness), not the symptoms; 50 clean runs each. Also
 re-check self-facts when a persona sheet is edited (Task 09 gap).
+
+**2026-12-03: built.**
+- **Flakes, measured first** (30 runs per file before any change): "filter is per answer" 4/30, "queue is capped at 5"
+  2/30, global kill 0/30 here, plus two not on the list with the same cause: "pressing pauses that channel" 1/30 and
+  "user kill mid-batch" 1/30.
+- **Cause (all five): the test harness, not the app.** `fire()` injected each message with a real HTTP request to the
+  mock on :7999, and the tests assumed a burst of fires all lands inside one mock generation (`MOCK_DELAY_MS` 150). A
+  localhost round trip on Windows now and then takes long enough that the answer came back between two fires, so the
+  queue (correctly) made a different set of batches than the test expected: an extra generation instead of the cap
+  dropping two, Alice answered alone before `blockedWords` was set, the deflecting reply already sent before the pause.
+- **Fix:** the mock's `/fire` handler is now a function (`G.__fire`, the HTTP route still calls it for curl). The harness
+  calls it in-process and then waits one event-loop turn (`setImmediate`), like a real gateway message, so the engine
+  has taken it in before the next one. No round trip, so no gap for the 150 ms answer. A first try with no turn at all
+  was too fast the other way (everything batched before the first generation started, unlike real Discord), and was
+  dropped. No timeouts raised, no retries. Kill switch, queue and filter code unchanged.
+- **One more flake found by the 50-run loop:** "export: a real run through the engine leaves nothing behind" (1/50).
+  Its leak check `\d{15,}` (meant for raw Discord ids) matched a salted 16-hex-character hash that happened to start with
+  15 digits (`131710495627687a`); the salt is random per run, so about 1 run in 50. Now `\d{17,}` (snowflakes are 17–19
+  digits) there and in `LEAKS`. Also a test bug, not a leak.
+- **After:** the three named tests passed 50/50 runs each (`test-queue.ts` 50×, `test-experiment.ts` 50×, run from a
+  separate worktree of the fix commit); full `npm test` 3× in a row (see change log).
+- **Self-facts re-check:** `Memory.recheckSelf(name)`, started (not awaited) when a persona is saved. For every server
+  whose persona is that sheet (DMs: every DM folder when "dm" uses it) with self-facts: one request to the notes model
+  with the sheet and the numbered facts, answer `{"against": {"N": "what the sheet says"}}`. Each fact's flag is set or
+  cleared from that; the list is read again before writing (a refresh may have added facts meanwhile), and a Delete all /
+  cancel aborts it like a refresh. Logged as a warn line when something is newly flagged. Then a `state` broadcast,
+  which already makes the Memory card reload, so no panel change. Not done: re-checking when a server is switched to a
+  different sheet (only edits were asked for).
+- Note: another session (the ChatGPT copy in `discordinatorCHATGPT`) also runs its mock on :7999; two test runs at once
+  kill each other with EADDRINUSE.
 
 ## 2. Under Consideration
 
@@ -847,6 +879,11 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-03 (later)**: Task 11 built (1.28): the flaky tests were a harness race (HTTP fires vs the mock's 150 ms
+  answer) plus a leak check that mistook a hash for an id; no app bugs. The three named tests 50/50 each, `npm test` 3×
+  in a row (351 ok each); typecheck + build pass. Self-facts are re-checked when a persona sheet is saved. Tested against
+  the mock only, not a real notes model.
 
 - **2026-12-03**: Task 11 written (1.28: flaky tests, self-facts re-check).
 
