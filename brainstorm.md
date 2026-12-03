@@ -708,6 +708,56 @@ kill), two of them since before Task 09. Fix the causes (timers, shared mock
 state, unseeded randomness), not the symptoms; 50 clean runs each. Also
 re-check self-facts when a persona sheet is edited (Task 09 gap).
 
+### 1.29 Task 10 built: per-channel recordings — 2026-12-03
+`prompts/10_channel_recordings.md`. Local capture only; export, redaction and analysis are later handoffs.
+- **How.** `server/recordings.ts`. `RunLog.event` hands every event to `runs.rec` first, run or no run, so recordings
+  see exactly what runs see with no second set of hooks in `bot.ts`. Events with a channel go to that channel's
+  recording; channel-less `pause`/`resume` (kill switch, kill list) go to all open ones; `config_change`/run events don't.
+  - Folder `data/recordings/rec-<time>-<6 hex>/`: `recording.json` (`version: 1`, channel id, guild id, alias
+    "Server › #channel", start/end, `stopReason` operator | unwatched | interrupted | shutdown, `gaps`, `coverage`) and
+    `events.jsonl` (`n` = sequence number, `t`, `type` = the run event types + `recording_start`/`recording_end`/`connection`).
+    `index.json` (id, channel alias, start, end, duration, folder) is only ever rebuilt from the folders (start, stop,
+    boot); metadata and index are written to a temp file and renamed.
+  - Each message once (by id). `by`: `them`, `model`, `operator_edited` (draft sent with changed parts; new
+    `operatorEdited` on the origin), `hand_typed` (`message_out_manual`), `unknown` (a sent message with no model on it).
+    The model comes from the origin captured at generation, so changing the setting before Send doesn't change it.
+  - Edits, deletes, flags and reactions link by `messageId`; `beforeStart: true` when it's a message from before the click,
+    `replyBeforeStart: true` on a reply to one (only the id; nothing is fetched). `suspicion`/`guardrail` carry
+    `flaggedContent`: the message's text when it fired, after the existing under-18/age hiding.
+  - Ends on stop, unwatch (`RunLog.configChange` → `rec.keep`), shutdown/Delete all data. At boot, an open one is closed
+    at its last event (`interrupted`); recording stays off. Server channels only (DMs not recordable: Claude's call,
+    same line as runs keeping DMs off by default). Pauses/takeovers don't stop it.
+- **Coverage.** Gateway `ready`/`resumed` = up, anything else = down (repeats ignored); each down→up is a gap.
+  `message_in` now also logs `createdAt` (Discord's timestamp). A message created inside a gap is `recovered: true`,
+  `t` = its own time, `receivedAt` = when it came; one stamped > 5 s before the click is history and skipped.
+  `coverage` = observed intervals, `observedMs`, live vs recovered counts, `messagesPerHour` from live ones over observed
+  time (null when nothing was observed).
+- **Panel.** Small record button next to the eye (a sibling of the row's button, so it can't toggle watching; own Tab
+  stop, `aria-pressed`), only on watched server channels. Red dot in the watched chip. `POST /api/record`.
+- **Delete all data** closes recordings first and counts them. No per-recording delete, list or export (not asked).
+- **Mock:** `/drop` closes the fake gateway; what happens meanwhile is replayed after the client resumes (op 6).
+- **Proposed redaction lists (for Super to review; nothing built, nothing leaves the PC until he decides):**
+  1. *Kept at capture today, could be dropped or hashed before it's written:* display names (`names` on messages,
+     mentions, replies, deletes, kill-list pauses); raw user ids; the channel/server names in `alias`; text from people
+     on the don't-remember or kill list; crisis-flagged text (runs keep it); emails, phone numbers and links in message
+     text; media transcripts/captions inside `media` events.
+  2. *To redact in any export for outside analysis:* the run export's rules (ids → salted hashes, people → "User N",
+     the account → "AI", names inside text, CSV formula guard), plus: a salt per recording (none yet), alias →
+     "Channel N", message/reply ids hashed, `flaggedContent` scrubbed like `content`, absolute times → ms since start,
+     drop `folder` paths from the index, and the `beforeStart` rows reduced to their type and time.
+- **Tested** (offline mock + synthetic events, no real account, no production data): `npm run typecheck` pass,
+  `npm run build` pass, `npm test` pass (352 ok, run 3 times, exit 0), `dev/test-recordings.ts` 3/3 alone. The scenario:
+  start A (#general), start B (#memes), reply to a pre-click message, AI replies in both, hand-typed message, "are you
+  a bot" + edit, a draft edited by hand and sent after the model setting changed, a synthetic sent message without a
+  model, pause A, `/drop` + a message while down + a repeated disconnect notice, resume with replay, the same message
+  delivered twice, unwatch B, restart while A records. Checked: two folders, boundaries (B `unwatched`, A `interrupted`
+  at its last event, off after restart), no B messages in A or A messages in B, all five `by` values and the original
+  model, `replyBeforeStart`, `flaggedContent` kept after the edit, one gap, the replayed message once + recovered + its own
+  time + left out of the rate, observed time = length − gap, index rebuilt after a corrupted write. Second test: zero
+  observed time (rate null), repeated starts → new folders, DM refused, closed on shutdown.
+  - Not checked: the record button in a real browser (click and keyboard independence comes from it being a separate
+    `<button>`, not tested by hand); a real gateway resume against Discord.
+
 ## 2. Under Consideration
 
 - **Style cloning** — pull your own recent messages from the channel and feed
@@ -847,6 +897,9 @@ Ideas below are a menu, not decisions. Claude's recommendations are marked ★.
 ---
 
 ## 5. Change Log
+
+- **2026-12-03**: Task 10 built (1.29): per-channel recordings with coverage gaps, authorship and a record button;
+  two redaction lists proposed for review, none built.
 
 - **2026-12-03**: Task 11 written (1.28: flaky tests, self-facts re-check).
 

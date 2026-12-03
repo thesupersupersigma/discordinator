@@ -70,6 +70,9 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 ### Runs
 The **Experiment** card starts and stops a named run. While one is active, messages, replies (with model, prompt version and timing), alerts and setting changes in watched channels are logged to `data/runs/` on your PC (gitignored, no token or keys). A run keeps going across restarts. **Export** writes an anonymized JSON, CSV and summary next to it: ids are hashed, names become "User 1…N". It can't know every nickname, so read it before sharing it.
 
+### Recordings
+Next to the eye of a watched server channel there's a small **record** button (also reachable with Tab; it never toggles watching). Each channel records on its own, run or no run, into `data/recordings/rec-…/`: `recording.json` (start, end, why it stopped, connection gaps, coverage) and `events.jsonl` (each message once, who wrote it: someone else, the model, a draft you edited, typed by hand, or unknown; plus edits, deletions, flags with the text they fired on, pauses and takeovers). `data/recordings/index.json` lists them all. A recording keeps going through pauses and takeovers, ends when you unwatch the channel, and a restart closes it at its last activity and leaves recording off. Watched chips show a red dot while recording. Messages delivered late after a reconnect are kept once, marked recovered, and left out of the message rate; nothing from before you clicked is fetched. There's no export for recordings yet: they hold names and ids like a run does, so don't share the folder.
+
 The model can answer `SKIP` to stay quiet. It never replies to your own messages (no infinite loops) and `@everyone`/`@here`/role pings are always suppressed.
 
 ### When several people want an answer
@@ -115,7 +118,7 @@ Both off by default. When on, a model you pick reads the new messages of your wa
 - Files: `data/servers/<id>/` (`server.md`, `people/`) and `data/dms/<id>/`. Edit in the panel, the `.md` files are only for reading.
 
 ### Deleting data
-**Data** → **Delete all data** (type `delete`, any case) stops the AI and any run and deletes everything under `data/` (persona sheets only if you tick it), drafts, the activity log, and the kill and don't-remember lists. Settings and keys stay unless you tick the boxes. You can also delete one run, one server's folder or the media cache. It doesn't delete anything on Discord or at your AI providers.
+**Data** → **Delete all data** (type `delete`, any case) stops the AI, any run and any recording and deletes everything under `data/` (persona sheets only if you tick it), drafts, the activity log, and the kill and don't-remember lists. Settings and keys stay unless you tick the boxes. You can also delete one run, one server's folder or the media cache. It doesn't delete anything on Discord or at your AI providers.
 
 ### Persona
 **Persona** card: sheets the account plays, in `data/personas/<name>.md`, one per server (all DMs share one). **New** starts from a template: nickname/vibe, age range, timezone, hobbies, opinions, backstory, typing quirks, things it never talks about. Empty fields are left out of the prompt. The age must be 18+ or left empty: an under-18 age is refused. The timezone is the schedule's.
