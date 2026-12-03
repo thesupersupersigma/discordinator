@@ -52,6 +52,13 @@ export const DEFAULTS: Config = {
   dayOffChance: 0,
   awayMaxAgeMin: 120,
   presence: false,
+  lurk: [],
+  lurkChance: 5,
+  lurkReactChance: 10,
+  lurkMinMessages: 4,
+  lurkWindowMin: 5,
+  lurkEveryMin: 30,
+  reactions: false,
   allowEdits: true,
   ignoreBots: true,
   saveSecrets: false,
@@ -318,6 +325,20 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         if (!Number.isNaN(lo) && !Number.isNaN(hi)) next[k] = [Math.min(lo, hi), Math.max(lo, hi)];
         break;
       }
+      case "lurk":
+        if (Array.isArray(v)) next.lurk = v.map(String).filter((id) => /^\d+$/.test(id));
+        break;
+      case "lurkChance":
+      case "lurkReactChance":
+        next[k] = num(v, 0, 100, cfg[k]);
+        break;
+      case "lurkMinMessages":
+        next.lurkMinMessages = Math.round(num(v, 1, 100, cfg.lurkMinMessages));
+        break;
+      case "lurkWindowMin":
+      case "lurkEveryMin":
+        next[k] = num(v, 0, 1440, cfg[k]);
+        break;
       case "scheduleGrid":
         if (Array.isArray(v) && v.length === 7 && v.every((d) => typeof d === "string" && /^[01]{24}$/.test(d))) next.scheduleGrid = v;
         break;
@@ -429,6 +450,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "humanTiming":
       case "schedule":
       case "presence":
+      case "reactions":
       case "replyAsReply":
       case "ignoreBots":
       case "saveSecrets":

@@ -10,7 +10,7 @@ export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
 // ---------- experiment runs ----------
 export type SuspicionLevel = "hint" | "question" | "accusation" | "probe";
 export type EventType =
-  | "message_in" | "message_in_edit" | "message_out" | "message_out_manual" | "message_edit" | "message_delete" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end" | "schedule";
+  | "message_in" | "message_in_edit" | "message_out" | "message_out_manual" | "message_edit" | "message_delete" | "suspicion" | "pause" | "resume" | "alert" | "takeover" | "guardrail" | "media" | "config_change" | "run_start" | "run_end" | "schedule" | "lurk" | "reaction";
 
 export interface RunInfo {
   id: string;
@@ -34,6 +34,7 @@ export interface RunSummary {
   firstMs: Record<SuspicionLevel | "pause", number | null>; // since the run started
   suspicionByDay: Record<string, Record<SuspicionLevel, number>>;
   promptVersions: { hash: string; firstUsed: number; messages: number }[];
+  lurk: { chimeIns: number; skips: number; messagesOut: number; reactions: number }; // compare detection with and without lurking
 }
 
 export interface TimelineItem {
@@ -119,6 +120,13 @@ export interface Config {
   dayOffChance: number; // % chance a day is a day off
   awayMaxAgeMin: number; // pings while away are answered when back if they're no older than this
   presence: boolean; // set the account's status to match the schedule. Off: never touched
+  lurk: string[]; // channels where it may chime in on its own and react
+  lurkChance: number; // % per message, while the channel is active
+  lurkReactChance: number; // % per message: only react, no message
+  lurkMinMessages: number; // "active" = this many messages from 2+ people…
+  lurkWindowMin: number; // …within this many minutes
+  lurkEveryMin: number; // at most once per this many minutes per channel
+  reactions: boolean; // the model may react with an emoji, in any reply
   allowEdits: boolean; // the model may edit a message it just sent
   ignoreBots: boolean;
   saveSecrets: boolean;

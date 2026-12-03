@@ -174,6 +174,8 @@ export class DiscordClient extends EventEmitter {
 
   /** Did this app send it? Discord hands the nonce back, possibly before it answers the request. */
   sentHere = (m: DMessage) => this.nonces.has(String(m.nonce));
+  /** `emoji`: a unicode emoji, or name:id for a custom one. */
+  react = (channelId: string, messageId: string, emoji: string) => this.rest<void>("PUT", `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`);
   delete = (channelId: string, messageId: string) => this.rest<void>("DELETE", `/channels/${channelId}/messages/${messageId}`);
 
   // ---------- Gateway ----------

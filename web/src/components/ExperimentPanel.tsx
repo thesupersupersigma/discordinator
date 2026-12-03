@@ -196,6 +196,7 @@ function Summary({ s }: { s: RunSummary }) {
     ["People who talked to it", s.people],
     ["…more than once", s.repeatPeople],
     ["Replies to its messages", s.repliesToIt],
+    ["Lurking: chimed in / skipped / messages / reactions", `${s.lurk.chimeIns} / ${s.lurk.skips} / ${s.lurk.messagesOut} / ${s.lurk.reactions}`],
     ...LEVELS.map((l): [string, string] => [`Time to first ${l}`, ago(s.firstMs[l])]),
     ["Time to first pause", ago(s.firstMs.pause)],
     ...Object.entries(s.suspicionByDay).map(([day, n]): [string, string] => [day, LEVELS.map((l) => `${n[l]} ${l}${n[l] === 1 ? "" : "s"}`).join(", ")]),

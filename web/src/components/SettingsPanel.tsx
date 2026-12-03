@@ -8,6 +8,7 @@ import { DebugCard } from "./DebugCard.tsx";
 import { MemoryCard } from "./MemoryCard.tsx";
 import { PersonaCard } from "./PersonaCard.tsx";
 import { ScheduleCard } from "./ScheduleCard.tsx";
+import { LurkCard } from "./LurkCard.tsx";
 import { MediaCard } from "./MediaCard.tsx";
 import { ModelPicker, ReasoningPicker } from "./ModelPicker.tsx";
 import { LocalScan, ProviderPicker, ProviderSetup, SavedKeys } from "./Providers.tsx";
@@ -207,6 +208,8 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
       </Card>
 
       <ScheduleCard state={state} set={set} />
+
+      <LurkCard state={state} set={set} />
 
       <DataCard />
     </div>

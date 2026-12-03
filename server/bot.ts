@@ -18,6 +18,10 @@ import { around, type Around } from "./schedule.ts";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const secs = (ms: number) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s` : `${Math.round(ms / 1000)} s`);
 const ago = (ms: number) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${Math.floor(ms / 3600_000)} h ${Math.round((ms % 3600_000) / 60_000)} min`);
+const EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
+const LURK_NOTE = `
+
+Nobody pinged you: you'd be joining this conversation uninvited. Answer SKIP unless you have something natural to add.`;
 const PING_SCALE = 0.5; // a ping or DM is noticed this much faster than the quick range: there's a notification
 
 const QUEUE_CAP = 5; // direct triggers waiting per channel; a raid can't make it answer more than this
@@ -93,6 +97,18 @@ export function parseReplies(raw: string, ids: string[]): Map<string, string> {
   return out;
 }
 
+/** Pulls `<react to="id">emoji</react>` markers out of an answer; id null = the message being answered. `withId`: only those that name one. */
+export function takeReactions(raw: string, withId = false): { text: string; reacts: { id: string | null; emoji: string }[] } {
+  const reacts: { id: string | null; emoji: string }[] = [];
+  const text = raw.replace(/<react\b([^>]*)>(.*?)<\/react\s*>/gis, (all, attrs: string, emoji: string) => {
+    const id = attrs.match(/\d{5,}/)?.[0] ?? null;
+    if (withId && !id) return all;
+    reacts.push({ id, emoji: emoji.trim() });
+    return "";
+  });
+  return { text: withId ? text : text.replace(/<\/?react\b[^>]*>/gi, "").trim(), reacts }; // a half marker never reaches Discord
+}
+
 /** What the browser wants sent instead of the draft. */
 function checkParts(v: unknown): Part[] {
   if (!Array.isArray(v) || v.length > 20) throw new Error("Bad draft");
@@ -119,6 +135,7 @@ interface Origin {
   reasoningTokens: number | null; // null = not reported
   batch: number;
   agesHidden: boolean; // it answers someone who mentioned being under 18
+  trigger?: "lurk"; // it chimed in on its own
   noticeMs?: number; // human timing: how long it took to notice the message, and to read it
   readMs?: number;
   personaHash: string | null; // logged with it, so runs can be compared per persona version without its text or name
@@ -165,6 +182,8 @@ export class Engine {
   private away = new Map<string, DMessage[]>(); // per channel: direct triggers that came in while it was away (schedule)
   private late = new WeakSet<DMessage>(); // …and are being answered now that it's back
   private wasAround = new Map<string, Around>();
+  private emoji = new Map<string, Map<string, string>>(); // guild → custom emoji seen used there: name → id
+  private lastLurk = new Map<string, number>(); // per channel
   presenceSent: string | null = null; // the status last set; null = set it again (after a reconnect)
   private people = new Map<string, Person>(); // recently active, oldest first
   private alerts = new Map<string, Alert>();
@@ -324,7 +343,7 @@ export class Engine {
     this.wipes++;
     this.echo.clear();
     this.media.wipe();
-    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.spokeAt, this.away, this.wasAround, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
+    for (const m of [this.drafts, this.lastSend, this.queue, this.origins, this.seen, this.wasCrisis, this.suspects, this.outbox, this.quick, this.lastAuthor, this.spokeAt, this.away, this.wasAround, this.emoji, this.lastLurk, this.people, this.alerts, this.mine, this.deleted, this.unsending, this.cutBursts, this.deletedCrisis]) m.clear();
     this.emit("drafts", []);
     this.pushLive();
   }
@@ -580,6 +599,7 @@ export class Engine {
     if (this.people.size > 25) this.people.delete(this.people.keys().next().value!);
     const at = Date.now();
     this.receivedAt.set(m, at);
+    this.learnEmoji(m);
     this.seen.set(m.id, m); // shortcut: edits of messages older than the last 500, or from before a restart, aren't logged (the model sees them anyway)
     if (this.seen.size > 500) this.seen.delete(this.seen.keys().next().value!);
     if (itemsOf(m).some((i) => i.kind === "voice")) {
@@ -621,6 +641,7 @@ export class Engine {
     }
     if (!wouldTrigger) {
       if (mentioned && cfg.trigger === "manual") this.log("info", "manual mode: not replying on its own (use ⚡)");
+      else if (cfg.trigger === "mention") await this.lurk(w, m);
       return;
     }
 
@@ -780,6 +801,80 @@ export class Engine {
     return woken;
   }
 
+  /** Lurker mode: now and then it joins a busy conversation it wasn't pinged in, or only reacts. */
+  private async lurk(w: WatchedChannel, m: DMessage) {
+    const cfg = this.getCfg();
+    if (!cfg.lurk.includes(w.id) || !w.guildId || this.blocked(w.id) || this.userKilled(m.author.id) || this.aroundState(w) === "off" || this.busy.has(w.id) || this.cooldownLeft(w.id) > 0) return;
+    if (Date.now() - (this.lastLurk.get(w.id) ?? 0) < cfg.lurkEveryMin * 60_000) return;
+    const since = Date.now() - cfg.lurkWindowMin * 60_000;
+    const recent = [...this.seen.values()].filter((x) => x.channel_id === w.id && this.arrived(x) >= since);
+    if (recent.length < cfg.lurkMinMessages || new Set(recent.map((x) => x.author.id)).size < 2) return; // not a conversation going on
+    const roll = Math.random() * 100;
+    const kind = roll < cfg.lurkChance ? "lurk" : cfg.reactions && roll < cfg.lurkChance + cfg.lurkReactChance ? "react" : null;
+    if (!kind) return;
+    this.lastLurk.set(w.id, Date.now());
+    this.log("info", kind === "lurk" ? `lurking: chiming in on ${displayName(m.author)}'s message (${cfg.lurkChance}% chance)` : `lurking: only reacting to ${displayName(m.author)}'s message (${cfg.lurkReactChance}% chance)`);
+    await this.work(w, () => this.respond(w, [m], kind));
+  }
+
+  /** Custom emoji people use in a server: the only ones it may react with, besides plain emoji. */
+  private learnEmoji(m: DMessage) {
+    if (!m.guild_id) return;
+    const known = this.emoji.get(m.guild_id) ?? new Map<string, string>();
+    for (const [, name, id] of (m.content ?? "").matchAll(/<a?:(\w+):(\d+)>/g)) {
+      known.delete(name);
+      known.set(name, id);
+      if (known.size > 100) known.delete(known.keys().next().value!);
+    }
+    if (known.size) this.emoji.set(m.guild_id, known);
+  }
+
+  /** A plain emoji as is, or one of this server's own as name:id. Anything else: null. */
+  private emojiFor(w: WatchedChannel, raw: string) {
+    const s = raw.trim();
+    if (EMOJI.test(s)) return { api: s, shown: s };
+    const name = s.match(/^<a?:(\w+):\d+>$|^:(\w+):$/)?.slice(1).find(Boolean);
+    const id = name && w.guildId ? this.emoji.get(w.guildId)?.get(name) : undefined;
+    return id ? { api: `${name}:${id}`, shown: `:${name}:` } : null;
+  }
+
+  private reactNote(w: WatchedChannel) {
+    const own = w.guildId ? [...(this.emoji.get(w.guildId)?.keys() ?? [])].slice(-30) : [];
+    return `\n\nYou can react to a message with an emoji, instead of writing or as well: put <react to="ID">😂</react> in your answer, with the id from the chat (without to=, it's the message you're answering). Only plain emoji${own.length ? ` or this server's own: ${own.map((n) => `:${n}:`).join(" ")}` : ""}. A reaction alone is a fine answer.`;
+  }
+
+  /** Sends the reactions in an answer. Returns how many went out. */
+  private async sendReactions(w: WatchedChannel, reacts: { id: string | null; emoji: string }[], history: DMessage[], kind: "reply" | "lurk" | "react", signal: AbortSignal, filterOpts: Parameters<typeof checkText>[1], held: boolean, triggers: DMessage[] | null) {
+    const dc = this.getDc();
+    if (!reacts.length || !dc?.user) return 0;
+    if (held || this.getCfg().sendMode === "draft") {
+      this.log("info", `not reacting: ${held ? "it's about a possible crisis" : "drafts can't hold reactions"}`);
+      return 0;
+    }
+    const done = new Set<string>();
+    for (const { id, emoji } of reacts) {
+      if (done.size >= 3) break;
+      const m = history.find((h) => h.id === id);
+      const e = this.emojiFor(w, emoji);
+      const why = !m ? "it names a message that isn't in the chat" : m.author.id === dc.user.id ? "it's on its own message" : this.userKilled(m.author.id) ? "they're on your kill list" : this.deleted.has(m.id) ? "the message is gone" : !e ? `“${emoji.slice(0, 40)}” isn't a plain emoji or one seen in this server` : checkText(e.shown, filterOpts).blocked ? "it has a blocked word" : done.has(m.id + e.api) ? "it's the same one again" : null;
+      if (why || !m || !e) {
+        this.log("info", `skipped a reaction: ${why}`);
+        continue;
+      }
+      if (signal.aborted || this.blocked(w.id) || (triggers && !this.mayAutoReply(w))) break;
+      try {
+        await dc.react(w.id, m.id, e.api);
+      } catch (err) {
+        this.log("warn", `couldn't react: ${(err as Error).message}`);
+        continue;
+      }
+      done.add(m.id + e.api);
+      this.log("info", `${channelLabel(w)} — you reacted ${e.shown} to ${displayName(m.author)}'s message`);
+      this.runs.event("reaction", w.id, { messageId: m.id, authorId: m.author.id, names: allNames(m.author, m.member), emoji: e.shown, trigger: kind === "reply" ? "reply" : kind });
+    }
+    return done.size;
+  }
+
   /** Whether the schedule has it around in this channel, in its persona's timezone. */
   private aroundState(w: WatchedChannel): Around {
     const cfg = this.getCfg();
@@ -873,7 +968,7 @@ export class Engine {
   }
 
   /** Generate and send (or draft) one answer per trigger. null = ⚡, which answers the latest message. */
-  private async respond(w: WatchedChannel, triggers: DMessage[] | null) {
+  private async respond(w: WatchedChannel, triggers: DMessage[] | null, kind: "reply" | "lurk" | "react" = "reply") {
     const startedAt = Date.now();
     const job = { channelId: w.id, ctrl: new AbortController() };
     const signal = job.ctrl.signal;
@@ -900,6 +995,7 @@ export class Engine {
         return list.filter((h) => !isDebug(h, me)).slice(0, cfg.contextMessages).reverse().filter((h) => !this.userKilled(h.author.id)); // oldest → newest
       };
       let history = await load();
+      for (const h of history) this.learnEmoji(h);
       if (cfg.media && cfg.mediaGifs && history.slice(-3).some((h) => GIF_LINK.test(h.content ?? "") && !h.embeds?.length)) {
         await sleep(1500); // Discord adds a GIF link's embed a moment later
         history = await load();
@@ -920,7 +1016,7 @@ export class Engine {
       const lines = () => history.filter((h) => !this.deleted.has(h.id)).map((h) => {
         const who = displayName(h.author) + (h.author.id === me.id ? " (you)" : "");
         const re = h.referenced_message ? ` (replying to ${displayName(h.referenced_message.author)})` : "";
-        return `[${who}]${re}: ${this.text(h, shown)}`;
+        return `[${who}]${re}${cfg.reactions || kind === "react" ? ` (id ${h.id})` : ""}: ${this.text(h, shown)}`;
       });
       const where = w.guildId ? `#${w.name} in the server "${w.guildName}"` : `a DM (${w.name})`;
       const username = displayName(me);
@@ -938,6 +1034,8 @@ export class Engine {
               `You are ${username}. Answer each of them separately. Write one block per id, and nothing outside the blocks:`,
               `<reply to="ID">${username}'s message answering that id, or SKIP</reply>`,
             ]
+          : kind === "react" && target
+          ? [`React to ${displayName(target.author)}'s latest message ("${this.text(target, shown).slice(0, 300)}") with one emoji: answer only <react to="${target.id}">emoji</react>, or SKIP.`]
           : [
               target ? `Reply to ${displayName(target.author)}'s latest message ("${this.text(target, shown).slice(0, 300)}").${this.lateNote(target)}` : `Write your next message.`,
               `You are ${username}. Output only ${username}'s next message, or SKIP.`,
@@ -970,13 +1068,14 @@ export class Engine {
       let genMs = 0;
       let thought: Pick<Answer, "reasoning" | "reasoningTokens"> = { reasoning: "default", reasoningTokens: null };
       let answers: { to: DMessage | null; from: DMessage[]; parts: Part[] }[] = []; // from = what it answers
+      let reacts: { id: string | null; emoji: string }[] = [];
       for (let attempt = 1; attempt <= 2; attempt++) {
         const level = levelFor(this.getCfg(), cfg.provider, cfg.model);
         this.log("ai", `asking ${labelOf(cfg, cfg.provider)} (${cfg.model}${level ? `, reasoning: ${level}` : ""}) with ${history.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
-        const system = fill(prompt) + personaBlock(persona) + this.memory.selfBlock(w) + guard + minorGuard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
+        const system = fill(prompt) + personaBlock(persona) + this.memory.selfBlock(w) + guard + minorGuard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + (cfg.reactions || kind === "react" ? this.reactNote(w) : "") + (kind === "lurk" ? LURK_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
           return this.complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
@@ -998,17 +1097,24 @@ export class Engine {
         thought = { reasoning, reasoningTokens: reasoningTokens === null ? thought.reasoningTokens : (thought.reasoningTokens ?? 0) + reasoningTokens };
         signal.throwIfAborted();
 
-        let bodies: { to: DMessage | null; from: DMessage[]; body: string }[] = [{ to: triggers && target, from: all, body: raw }];
+        const named = takeReactions(raw, true); // the ones that say which message; the rest go with the answer they're in
+        reacts = named.reacts;
+        let bodies: { to: DMessage | null; from: DMessage[]; body: string }[] = [{ to: triggers && target, from: all, body: named.text }];
         if (triggers && triggers.length > 1) {
-          const blocks = parseReplies(raw, triggers.map((t) => t.id));
+          const blocks = parseReplies(named.text, triggers.map((t) => t.id));
           if (blocks.size) {
             bodies = triggers.map((t) => ({ to: t, from: [t], body: blocks.get(t.id) ?? "" }));
             const missed = triggers.filter((t) => !blocks.has(t.id)).map((t) => displayName(t.author));
             if (missed.length) this.log("warn", `the model left out an answer for ${missed.join(" + ")}`);
           } else {
             this.log("warn", "couldn't split the model's answer per person, using it as one message");
-            bodies[0].body = raw.replace(/<\/?reply\b[^>]*>/gi, "");
+            bodies[0].body = named.text.replace(/<\/?reply\b[^>]*>/gi, "");
           }
+        }
+        for (const b of bodies) {
+          const r = takeReactions(b.body);
+          b.body = kind === "react" ? "" : r.text;
+          reacts.push(...r.reacts.map((x) => ({ id: x.id ?? (b.to ?? target)?.id ?? null, emoji: x.emoji })));
         }
         bodies = bodies.filter((b) => {
           if (!pictures.length || !b.body.includes("POSSIBLE CRISIS")) return true;
@@ -1038,10 +1144,12 @@ export class Engine {
           return !check.blocked && !leak;
         });
         if (cfg.screen && answers.length) answers = await this.screened(cfg, answers, forMinor, attempt, signal);
-        if (!drafted.length && !onlyThought) this.log("ai", `model chose to stay quiet (SKIP)`);
+        if (!drafted.length && !onlyThought && !reacts.length) this.log("ai", `model chose to stay quiet (SKIP)`);
         if (answers.length === drafted.length) break;
       }
 
+      const reacted = await this.sendReactions(w, cfg.reactions || kind === "react" ? reacts : [], history, kind, signal, filterOpts, crisis.size > 0, triggers);
+      if (kind !== "reply") this.runs.event("lurk", w.id, { kind, skipped: !answers.length && !reacted });
       let sends = 0;
       const { stops, wipes } = this;
       for (const [i, { to, from, parts }] of answers.entries()) {
@@ -1054,7 +1162,7 @@ export class Engine {
         const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden, personaHash: persona ? promptHash(persona.text) : null, ...timing };
+        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden, personaHash: persona ? promptHash(persona.text) : null, ...timing, ...(kind === "lurk" && { trigger: "lurk" as const }) };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),

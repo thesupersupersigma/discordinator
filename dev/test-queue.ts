@@ -333,4 +333,105 @@ await test("presence: never touched while the toggle is off; follows the schedul
   assert.deepEqual(G.__presence, ["invisible", "online"], "off, or no schedule to follow: untouched");
 });
 
+process.stdout.write("\nlurker mode + reactions\n");
+const { takeReactions } = await import("../server/bot.ts");
+const ME_ACC = { id: "111111111111111111", names: ["Super"] };
+const reacted = async () => (await mock()).reactions;
+
+await test("reaction markers: parsed with or without an id, half markers never reach Discord", {}, () => {
+  assert.deepEqual(takeReactions(`lol <react to="123456">😂</react>`), { text: "lol", reacts: [{ id: "123456", emoji: "😂" }] });
+  assert.deepEqual(takeReactions(`<react>🔥</react> ok`, true), { text: `<react>🔥</react> ok`, reacts: [] });
+  assert.deepEqual(takeReactions(`<react to="ID">🔥</react>ok`), { text: "ok", reacts: [{ id: null, emoji: "🔥" }] });
+  assert.deepEqual(takeReactions(`nice <react to="9">`), { text: "nice", reacts: [] });
+});
+
+await test("reactions: on the message answered, only plain emoji or this server's own, filter applies, logged", { reactions: true, blockedWords: "badword" }, async (t) => {
+  runs.start("r", "", ME_ACC, cfg);
+  await fire("carl", "<:pepe:123456789012345678> <:badword:123456789012345679>", "");
+  const before = (await reacted()).length;
+  process.env.MOCK_TEXT = "nice <react>😂</react><react>:pepe:</react><react>:kekw:</react><react>:badword:</react><react>hello</react>";
+  const id = await fire("bob", "look at this");
+  await until("answered", () => outs().length === 1);
+  await sleep(100);
+  assert.deepEqual((await t.sent()).map((m) => m.content), ["nice"]);
+  assert.deepEqual((await reacted()).slice(before), [`/channels/${GENERAL}/messages/${id}/reactions/😂/@me`, `/channels/${GENERAL}/messages/${id}/reactions/pepe:123456789012345678/@me`]);
+  assert.ok(logged("“:kekw:” isn't a plain emoji or one seen in this server") && logged("it has a blocked word"));
+  assert.ok((await mock()).lastPrompt.system.includes(":pepe:"), "it's told which of the server's own it may use");
+  assert.equal(runs.live()!.summary.lurk.reactions, 2);
+  runs.stop();
+});
+
+await test("reactions: a marker inside the model's thinking is ignored; off, nothing is reacted", { reactions: true }, async () => {
+  const before = (await reacted()).length;
+  process.env.MOCK_TEXT = "<think>maybe <react>😂</react></think>ok";
+  await fire("bob", "hey");
+  await until("answered", () => outs().length === 1);
+  cfg.reactions = false;
+  process.env.MOCK_TEXT = "ok <react>😂</react>";
+  await fire("bob", "hey");
+  await until("answered", () => outs().length === 2);
+  await sleep(100);
+  assert.equal((await reacted()).length, before);
+});
+
+const LURK = { lurk: [GENERAL], lurkChance: 100, lurkMinMessages: 3, lurkEveryMin: 30 } as const;
+await test("lurker: chimes in only when the conversation is busy (N messages, 2+ people), told it's uninvited, tagged in runs, once per X min", LURK, async (t) => {
+  runs.start("r", "", ME_ACC, cfg);
+  const id = runs.live()!.id;
+  await fire("bob", "one", "");
+  await fire("bob", "two", "");
+  await fire("bob", "three", "");
+  await sleep(200);
+  assert.equal((await t.sent()).length, 0, "one person isn't a conversation");
+  await fire("alice", "four", "");
+  await until("chimed in", () => outs().length === 1);
+  assert.ok(logged("lurking: chiming in on Alice's message"));
+  assert.ok((await mock()).lastPrompt.system.includes("joining this conversation uninvited"));
+  await fire("bob", "five", "");
+  await sleep(300);
+  assert.equal((await t.sent()).length, 1, "not again within 30 min");
+  const evs = (await import("../server/runs.ts")).readEvents(id);
+  assert.equal(evs.find((e) => e.type === "message_out")!.trigger, "lurk");
+  assert.deepEqual(runs.live()!.summary.lurk, { chimeIns: 1, skips: 0, messagesOut: 1, reactions: 0 });
+  runs.stop();
+});
+
+await test("lurker: never while away, in Anything/Manual mode or unticked channels; a SKIP is counted", { ...LURK, lurkEveryMin: 0 }, async (t) => {
+  runs.start("r", "", ME_ACC, cfg);
+  cfg.schedule = true;
+  cfg.scheduleGrid = Array(7).fill("0".repeat(24));
+  for (const x of ["a", "b", "c", "d"]) await fire(x === "b" ? "alice" : "bob", x, "");
+  cfg.schedule = false;
+  cfg.lurk = [];
+  await fire("alice", "e", "");
+  cfg.lurk = [GENERAL];
+  cfg.trigger = "manual";
+  await fire("alice", "f", "");
+  await sleep(300);
+  assert.equal((await t.sent()).length, 0);
+  cfg.trigger = "mention";
+  process.env.MOCK_TEXT = "SKIP";
+  await fire("alice", "g", "");
+  await until("asked", () => logs.some((l) => l.text.includes("model chose to stay quiet")));
+  await sleep(100);
+  assert.deepEqual(runs.live()!.summary.lurk, { chimeIns: 1, skips: 1, messagesOut: 0, reactions: 0 });
+  runs.stop();
+});
+
+await test("lurker: sometimes only reacts, no message, tagged react", { ...LURK, lurkChance: 0, lurkReactChance: 100, reactions: true }, async (t) => {
+  runs.start("r", "", ME_ACC, cfg);
+  const id = runs.live()!.id;
+  process.env.MOCK_TEXT = "haha yes <react>👍</react>";
+  await fire("bob", "a", "");
+  await fire("alice", "b", "");
+  const m = await fire("bob", "c", "");
+  await until("reacted", () => logged("you reacted 👍 to Bob's message"));
+  await sleep(200);
+  assert.equal((await t.sent()).length, 0);
+  assert.ok((await reacted()).at(-1)!.includes(`/messages/${m}/reactions/👍/`));
+  const ev = (await import("../server/runs.ts")).readEvents(id).find((e) => e.type === "reaction")!;
+  assert.equal(ev.trigger, "react");
+  runs.stop();
+});
+
 process.exit();

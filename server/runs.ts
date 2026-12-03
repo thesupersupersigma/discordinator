@@ -62,7 +62,7 @@ export class Tally {
 
   constructor(run: RunFile) {
     this.run = run;
-    this.s = { messagesIn: 0, messagesOut: 0, repliesToIt: 0, suspicion: zero(), firstMs: { hint: null, question: null, accusation: null, probe: null, pause: null }, suspicionByDay: {}, promptVersions: [] };
+    this.s = { lurk: { chimeIns: 0, skips: 0, messagesOut: 0, reactions: 0 }, messagesIn: 0, messagesOut: 0, repliesToIt: 0, suspicion: zero(), firstMs: { hint: null, question: null, accusation: null, probe: null, pause: null }, suspicionByDay: {}, promptVersions: [] };
   }
 
   add(e: RunEvent) {
@@ -76,6 +76,12 @@ export class Tally {
       s.messagesOut++;
       if ((e.partIndex ?? 1) === 1) this.replies++;
       if (e.partIndex === 2) this.multiPart++;
+      if (e.trigger === "lurk") s.lurk.messagesOut++;
+    } else if (e.type === "lurk") {
+      if (e.kind === "lurk") s.lurk.chimeIns++;
+      if (e.skipped) s.lurk.skips++;
+    } else if (e.type === "reaction") {
+      s.lurk.reactions++;
     } else if (e.type === "suspicion") {
       const level = e.level as SuspicionLevel;
       s.suspicion[level]++;

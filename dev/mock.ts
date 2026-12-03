@@ -60,6 +60,7 @@ const removed: { id: string; channel_id: string }[] = []; // messages the app de
 const typing: number[] = []; // when "is typing…" was sent
 const stt: any[] = []; // speech-to-text requests
 const captions: any[] = []; // requests to the vision model
+const reactions: string[] = []; // PUT …/reactions/<emoji>/@me paths, decoded
 const summaries: any[] = []; // requests for server profiles and notes
 const downloads: string[] = [];
 const requests: { url: string; method: string; headers: Record<string, string>; redirect?: string; body: any }[] = []; // to AI providers
@@ -111,6 +112,10 @@ globalThis.fetch = (async (input: any, init?: any) => {
       removed.push({ id, channel_id: chan });
       history.splice(i, 1);
       G.__ws?.push({ op: 0, t: "MESSAGE_DELETE", s: ++seq, d: { id, channel_id: chan, guild_id: GUILD } });
+      return new Response(null, { status: 204 });
+    }
+    if (chan && init?.method === "PUT" && p.includes("/reactions/")) {
+      reactions.push(decodeURIComponent(p));
       return new Response(null, { status: 204 });
     }
     if (chan && p.endsWith("/messages/pins")) return j({ items: (G.__pins[chan] ?? []).map((message: any) => ({ message })), has_more: false });
@@ -323,5 +328,5 @@ createServer((req, res) => {
     return;
   }
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ sent, patched, removed, summaries, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
+  res.end(JSON.stringify({ sent, patched, removed, reactions, summaries, typing, lastPrompt: prompts.at(-1) ?? null, promptCount: prompts.length, modelFetches, stt, captions, downloads, requests }, null, 2));
 }).listen(7999, "127.0.0.1", () => console.log("  [mock] Discord and every AI provider are fake. Token: good-token. Inject messages via http://127.0.0.1:7999/fire"));
