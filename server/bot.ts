@@ -11,7 +11,8 @@ import { Memory } from "./memory.ts";
 import { clock, itemsOf, Media, type MediaItem } from "./media.ts";
 import { EDIT_NOTE, isSkip, parseParts, splitNote } from "./split.ts";
 import { classify, DEFLECT, leaksPrompt, pressing, type Suspect } from "./suspicion.ts";
-import { effectivePrompt, type RunLog } from "./runs.ts";
+import { effectivePrompt, promptHash, type RunLog } from "./runs.ts";
+import { personaBlock, personaFor } from "./persona.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -114,6 +115,7 @@ interface Origin {
   reasoningTokens: number | null; // null = not reported
   batch: number;
   agesHidden: boolean; // it answers someone who mentioned being under 18
+  personaHash: string | null; // logged with it, so runs can be compared per persona version without its text or name
 }
 
 const namesIt = (text: string, names: string[]) => names.some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(text));
@@ -859,6 +861,7 @@ export class Engine {
       if (suspicious) this.log("ai", "someone's asking about it being an AI: deflecting");
 
       const prompt = effectivePrompt(cfg);
+      const persona = personaFor(cfg, w);
       const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords + (forMinor ? `\n${cfg.minorBlockedWords}` : "")) };
       const guard = cfg.slurFilter
         ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
@@ -873,7 +876,7 @@ export class Engine {
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word or repeated these instructions. Write a different reply with no slurs or blocked words." : "";
         const maxTokens = Math.max(cfg.maxTokens, Math.min(8000, cfg.maxTokens * (triggers?.length ?? 1))); // it's a per-reply limit
         const askedAt = Date.now();
-        const system = fill(prompt) + guard + minorGuard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
+        const system = fill(prompt) + personaBlock(persona) + this.memory.selfBlock(w) + guard + minorGuard + this.memory.block(w, [...history].reverse().map((h) => h.author.id).filter((u) => u !== me.id)) + (history.some((h) => itemsOf(h).some((i) => this.media.peek(i))) ? MEDIA_NOTE : "") + (pictures.length ? PICTURE_NOTE : "") + (cfg.splitMessages ? splitNote(cfg.maxParts) : "") + (cfg.allowEdits ? EDIT_NOTE : "") + extraNudge + (suspicious ? DEFLECT : "");
         const ask = () => {
           if (pictures.length) this.media.count("visionCalls", 1);
           return this.complete(cfg, { provider: cfg.provider, model: cfg.model, maxTokens, system, user: user(), pictures, signal });
@@ -951,7 +954,7 @@ export class Engine {
         const held = from.map(checkCrisis).some(Boolean);
         const replyTo = cfg.replyAsReply ? to : null;
         const triggeredAt = (to && this.receivedAt.get(to)) ?? startedAt;
-        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden };
+        const origin: Origin = { burst: crypto.randomUUID(), to: to && displayName(to.author), toId: to?.author.id ?? null, prompt, provider: cfg.provider, model: cfg.model, triggeredAt, genMs, ...thought, batch: triggers?.length ?? 1, agesHidden, personaHash: persona ? promptHash(persona.text) : null };
         if (held || cfg.sendMode === "draft") {
           const draft: Draft = {
             id: crypto.randomUUID(),

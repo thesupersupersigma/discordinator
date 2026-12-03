@@ -9,10 +9,13 @@ import { DATA, erase } from "./data.ts";
 const count = (dir: string) => (existsSync(join(DATA, dir)) ? readdirSync(join(DATA, dir)).length : 0);
 
 /** Returns what's gone and the settings that stay. The kill and don't-remember lists go too: they're names of people. */
-export async function deleteAll(engine: Engine, getCfg: () => Config, also: { secrets: boolean; settings: boolean }): Promise<{ wiped: Wiped; cfg: Config }> {
+export async function deleteAll(engine: Engine, getCfg: () => Config, also: { secrets: boolean; settings: boolean; personas: boolean }): Promise<{ wiped: Wiped; cfg: Config }> {
   const people = engine.memory.list().reduce((n, s) => n + s.people.length, 0);
   await engine.shutDown();
-  const wiped: Wiped = { runs: count("runs"), servers: count("servers") + count("dms"), people, drafts: engine.drafts.size, ...erase() };
+  const counts = { runs: count("runs"), servers: count("servers") + count("dms"), people, drafts: engine.drafts.size, personas: also.personas ? count("personas") : 0 };
+  const files = existsSync(DATA) ? readdirSync(DATA).filter((f) => also.personas || f !== "personas") : []; // the owner wrote those: they stay unless asked
+  const size = files.map((f) => erase(f)).reduce((x, y) => ({ files: x.files + y.files, bytes: x.bytes + y.bytes }), { files: 0, bytes: 0 });
+  const wiped: Wiped = { ...counts, ...size };
   engine.forgetAll();
   let cfg = getCfg();
   if (also.settings) {
@@ -20,5 +23,5 @@ export async function deleteAll(engine: Engine, getCfg: () => Config, also: { se
     cfg = { ...DEFAULTS, discordToken, providerKeys, providerUrls, plainHttp, providerLabels, saveSecrets, killAll };
   }
   if (also.secrets) cfg = forgetSecrets(cfg);
-  return { wiped, cfg: { ...cfg, killedUsers: [], dontRemember: [], stoppedChannels: {} } };
+  return { wiped, cfg: { ...cfg, killedUsers: [], dontRemember: [], stoppedChannels: {}, ...(also.personas && { personas: {} }) } };
 }

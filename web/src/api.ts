@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Alert, AppState, ChannelInfo, Deleted, Draft, GuildInfo, Live, LocalServer, LogEntry, MemoryScope, Part, Person, ProviderId, ReasoningLevel, RunInfo, RunSummary, WatchedChannel, Wiped } from "../../shared/types.ts";
+import type { Alert, AppState, ChannelInfo, Deleted, Draft, GuildInfo, Live, LocalServer, LogEntry, MemoryScope, Part, Person, Persona, SelfFact, ProviderId, ReasoningLevel, RunInfo, RunSummary, WatchedChannel, Wiped } from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
@@ -39,8 +39,12 @@ export const api = {
   refreshMemory: (s: MemoryScope) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/refresh`, {}),
   editMemory: (s: MemoryScope, person: string | null, key: string, text: string | null) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/edit`, { person, key, text }),
   forget: (s: MemoryScope, person: string | null) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/forget`, { person }),
+  setSelf: (s: MemoryScope, facts: SelfFact[]) => call<MemoryScope[]>(`/api/memory/${s.kind}/${s.id}/self`, { facts }),
+  personas: () => call<Persona[]>("/api/personas"),
+  savePersona: (name: string, text: string) => call<Persona[]>("/api/personas/save", { name, text }),
+  deletePersona: (name: string) => call<Persona[]>("/api/personas/delete", { name }),
   dontRemember: (u: Person, on: boolean) => call<AppState>("/api/dont-remember", { ...u, on }),
-  deleteAll: (confirm: string, secrets: boolean, settings: boolean) => call<Wiped>("/api/data/delete", { confirm, secrets, settings }),
+  deleteAll: (confirm: string, secrets: boolean, settings: boolean, personas: boolean) => call<Wiped>("/api/data/delete", { confirm, secrets, settings, personas }),
   deleteScope: (s: MemoryScope) => call<Deleted>(`/api/memory/${s.kind}/${s.id}/delete`, {}),
   deleteRun: (id: string) => call<Deleted>(`/api/runs/${id}/delete`, {}),
   deleteMediaCache: () => call<Deleted>("/api/media-cache/delete", {}),

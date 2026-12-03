@@ -92,6 +92,7 @@ export const DEFAULTS: Config = {
   dontRemember: [],
   refreshHours: 3,
   wipeNotes: false,
+  personas: {},
   memProvider: "anthropic",
   memModel: "claude-haiku-5-5",
 };
@@ -322,6 +323,14 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
         break;
       case "refreshHours":
         next.refreshHours = num(v, 1, 24, cfg.refreshHours);
+        break;
+      case "personas": // merged; null = none there
+        next.personas = { ...cfg.personas };
+        for (const [where, name] of Object.entries(v ?? {})) {
+          if (!/^(?:\d+|dm)$/.test(where)) continue;
+          if (typeof name === "string" && name) next.personas[where] = name;
+          else if (name === null) delete next.personas[where];
+        }
         break;
       case "profilesOff":
         if (Array.isArray(v)) next.profilesOff = v.map(String).filter((id) => /^\d+$/.test(id));

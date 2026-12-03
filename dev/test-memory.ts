@@ -11,6 +11,8 @@ const { minorSignal } = await import("../server/detectors.ts");
 const { offLimits } = await import("../server/private.ts");
 const { deleteAll } = await import("../server/wipe.ts");
 const { readEvents, readRun, runDir } = await import("../server/runs.ts");
+const { deletePersona, listPersonas, minorFact, minorPersona, personaBlock, personaZone, readPersona, savePersona } = await import("../server/persona.ts");
+const { PERSONA_TEMPLATE } = await import("../shared/memory.ts");
 
 const CONFIG = process.env.DMCP_CONFIG!;
 assert.ok(CONFIG.startsWith(tmpdir()), "never the real config.json");
@@ -382,7 +384,7 @@ await test("settings are validated; the don't-remember list can't be set through
 
 process.stdout.write("\ndelete all data\n");
 
-const NOTHING = { secrets: false, settings: false };
+const NOTHING = { secrets: false, settings: false, personas: false };
 const wipe = async (also = NOTHING) => {
   const r = await deleteAll(engine, () => cfg, also);
   Object.assign(cfg, r.cfg);
@@ -511,6 +513,91 @@ await test("one server, one run, the media cache", SETUP, async () => {
 
 await test("nothing outside data/ can be named", {}, () => {
   for (const p of ["..", ".", "", "a/b", "a\\b", "../x"]) assert.throws(() => erase(p), /Bad path/);
+});
+
+process.stdout.write("\npersona + self-facts\n");
+
+const KAI = PERSONA_TEMPLATE.replace("Hobbies / games:", "Hobbies / games: valorant and chess").replace("Age range: (18+ or leave empty)", "Age range: 20-25").replace("Timezone: (like America/Chicago; the schedule uses it)", "Timezone: America/Chicago");
+
+await test("persona: a file per sheet, given to the model per server, logged as a hash, never exported", { trigger: "mention" }, async () => {
+  clean();
+  savePersona("Kai", KAI);
+  assert.equal(readFileSync(join(DATA, "personas", "Kai.md"), "utf8"), KAI);
+  assert.deepEqual(listPersonas().map((p) => p.name), ["Kai"]);
+  assert.equal(personaZone(KAI), "America/Chicago");
+  cfg.personas = { [GUILD]: "Kai" };
+  runs.start("r", "", ME, cfg);
+  const id = runs.live()!.id;
+  await fire("bob", "what u playing");
+  await until("answered", () => outs().length === 1);
+  const sys = (await mock()).lastPrompt.system as string;
+  assert.ok(sys.includes("<persona>") && sys.includes("valorant and chess") && sys.includes("Age range: 20-25"));
+  assert.ok(!sys.includes("Typing quirks:"), "empty fields are left out");
+  await fire("bob", "hey", "channel=dm");
+  await until("answered", () => outs().length === 2);
+  assert.ok(!((await mock()).lastPrompt.system as string).includes("<persona>"), "DMs have none set");
+  const out = readEvents(id).filter((e) => e.type === "message_out");
+  assert.equal(out[0].personaHash?.length, 12);
+  assert.equal(out[1].personaHash, null);
+  runs.stop();
+  const dir = exportRun(id, true);
+  assert.ok(!/valorant and chess|Kai\b/.test(readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")).join()));
+  deletePersona("Kai");
+  assert.equal(readPersona("Kai"), null);
+});
+
+await test("persona: an age under 18 is refused, by the server and for self-facts", {}, () => {
+  clean();
+  for (const age of ["15-17", "16", "17-22", "teen", "late teens", "high school"]) assert.throws(() => savePersona("Kid", PERSONA_TEMPLATE.replace("(18+ or leave empty)", age)), /18 or older/, age);
+  assert.throws(() => savePersona("Kid", "Backstory: im 15 and bored"), /18 or older/);
+  assert.throws(() => savePersona("Bad", "Timezone: Mars/Olympus"), /isn't a timezone/);
+  assert.throws(() => savePersona("../x", "hi"), /name/);
+  for (const ok of ["18-19", "20s", "(18+ or leave empty)", ""]) assert.equal(minorPersona(PERSONA_TEMPLATE.replace("(18+ or leave empty)", ok)), null, ok);
+  assert.equal(listPersonas().length, 0);
+  for (const f of ["is 16", "16 years old", "in high school", "a sophomore", "im 15", "age 14"]) assert.ok(minorFact(f), f);
+  for (const f of ["mains Sova", "lives in Ohio", "is 25", "played for 16 hours"]) assert.ok(!minorFact(f), f);
+  assert.equal(personaBlock(null), "");
+});
+
+await test("self-facts: extracted from what the account said, not stripped like notes on people, conflicts flagged and left out", { ...ON, trigger: "mention" }, async () => {
+  await chat();
+  savePersona("Kai", KAI.replace("Backstory:", "Backstory: lives in Texas"));
+  cfg.personas = { [GUILD]: "Kai" };
+  await say("im in ohio btw, i main sova");
+  notes({ server: { about: "Games." }, people: { P1: { into: "Valorant." } }, self: ["lives in Ohio", "mains Sova", "is 16", "is a real human, not a bot", { fact: "lives in Ohio", against: "dup" }, { fact: "has a dog named Rex", against: "the sheet says no pets" }] });
+  await refresh();
+  const said = await lastAsked();
+  assert.ok(said.includes("im in ohio btw") && said.includes("lives in Texas") && said.includes('\\"self\\"'), "it reads the account's own words and its persona");
+  assert.deepEqual(json("self.json"), [{ text: "lives in Ohio", conflict: null }, { text: "mains Sova", conflict: null }, { text: "has a dog named Rex", conflict: "the sheet says no pets" }]);
+  assert.ok(offLimits("lives in Ohio"), "notes on people would have dropped it");
+  const self = engine.memory.selfBlock(cfg.watched[0]);
+  assert.ok(self.includes("- lives in Ohio") && self.includes("- mains Sova") && !self.includes("Rex"));
+  await fire("bob", "where u from");
+  await until("answered", () => outs().length === 1);
+  assert.ok(((await mock()).lastPrompt.system as string).includes("- mains Sova"));
+  // the owner edits and deletes them; refuses an under-18 one
+  const scope = engine.memory.list().find((x) => x.id === GUILD)!;
+  assert.equal(scope.self.length, 3);
+  engine.memory.setSelf("servers", GUILD, [{ text: "mains Jett", conflict: null }, { text: " ", conflict: null }]);
+  assert.deepEqual(json("self.json"), [{ text: "mains Jett", conflict: null }]);
+  assert.throws(() => engine.memory.setSelf("servers", GUILD, [{ text: "is 15", conflict: null }]), /under 18/);
+  // forgetting someone also takes facts that name them
+  engine.memory.setSelf("servers", GUILD, [{ text: "plays duo with Bob", conflict: null }, { text: "mains Jett", conflict: null }]);
+  engine.dontRemember(BOB, true);
+  assert.deepEqual(json("self.json"), [{ text: "mains Jett", conflict: null }]);
+  engine.dontRemember(BOB, false);
+});
+
+await test("self-facts and persona: Delete all data takes self-facts always, persona sheets only when ticked", ON, async () => {
+  savePersona("Kai", KAI);
+  cfg.personas = { [GUILD]: "Kai" };
+  engine.memory.setSelf("servers", GUILD, [{ text: "mains Jett", conflict: null }]);
+  let r = await wipe();
+  assert.deepEqual(readdirSync(DATA), ["personas"]);
+  assert.equal(r.wiped.personas, 0);
+  assert.equal(cfg.personas[GUILD], "Kai");
+  r = await wipe({ ...NOTHING, personas: true });
+  assert.deepEqual([readdirSync(DATA), r.wiped.personas, cfg.personas], [[], 1, {}]);
 });
 
 process.exit();

@@ -1,5 +1,6 @@
 // Where the app keeps what it creates. Everything is in data/ (gitignored):
-//   servers/<guildId>/   server profile, people/ = notes on people there
+//   servers/<guildId>/   server profile, people/ = notes on people there, self.json = what the account said about itself
+//   personas/            persona sheets the owner wrote (Delete all data keeps them unless asked)
 //   dms/<channelId>/     the same for a DM or group DM, without a profile
 //   runs/<runId>/        experiment runs
 //   media-cache/         transcripts and captions

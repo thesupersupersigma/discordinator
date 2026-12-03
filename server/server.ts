@@ -12,6 +12,7 @@ import { allNames, DiscordClient, displayName, type DChannel } from "./discord.t
 import { exportRun } from "./export.ts";
 import { findFfmpeg } from "./ffmpeg.ts";
 import { notify } from "./notify.ts";
+import { deletePersona, listPersonas, savePersona } from "./persona.ts";
 import { isProvider, missing, PROVIDERS, providerList, urlOf } from "./providers.ts";
 import { listRuns, readRun, RunLog, tallyRun } from "./runs.ts";
 import { deleteAll } from "./wipe.ts";
@@ -305,12 +306,13 @@ const routes: [string, RegExp, Handler][] = [
 
   ["GET", /^\/api\/memory$/, (_q, res) => json(res, 200, engine.memory.list())],
 
-  ["POST", /^\/api\/memory\/(servers|dms)\/(\d+)\/(refresh|edit|forget)$/, async (req, res, [kind, id, what]) => {
-    const { person, key, text } = await readBody(req);
+  ["POST", /^\/api\/memory\/(servers|dms)\/(\d+)\/(refresh|edit|forget|self)$/, async (req, res, [kind, id, what]) => {
+    const { person, key, text, facts } = await readBody(req);
     const k = kind as MemoryScope["kind"];
     const who = person ? String(person) : null;
     if (what === "refresh") await engine.memory.refresh(k, id);
     else if (what === "forget") engine.memory.forget(k, id, who);
+    else if (what === "self") engine.memory.setSelf(k, id, facts);
     else engine.memory.edit(k, id, who, String(key), text === null ? null : String(text));
     json(res, 200, engine.memory.list());
   }],
@@ -326,9 +328,9 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["POST", /^\/api\/data\/delete$/, async (req, res) => {
-    const { confirm, secrets, settings } = await readBody(req);
+    const { confirm, secrets, settings, personas } = await readBody(req);
     if (typeof confirm !== "string" || confirm.trim().toLowerCase() !== "delete") throw new Error("Type delete to confirm");
-    const { wiped, cfg: next } = await deleteAll(engine, () => cfg, { secrets: secrets === true, settings: settings === true });
+    const { wiped, cfg: next } = await deleteAll(engine, () => cfg, { secrets: secrets === true, settings: settings === true, personas: personas === true });
     if (secrets === true) {
       dc?.disconnect();
       dc = null;
@@ -340,6 +342,19 @@ const routes: [string, RegExp, Handler][] = [
     engine.log("info", "all data deleted");
     broadcast("state", state());
     json(res, 200, wiped);
+  }],
+
+  ["GET", /^\/api\/personas$/, (_q, res) => json(res, 200, listPersonas())],
+
+  ["POST", /^\/api\/personas\/(save|delete)$/, async (req, res, [what]) => {
+    const { name, text } = await readBody(req);
+    if (what === "save") savePersona(name, text);
+    else {
+      deletePersona(String(name));
+      setCfg({ ...cfg, personas: Object.fromEntries(Object.entries(cfg.personas).filter(([, n]) => n !== name)) });
+      broadcast("state", state());
+    }
+    json(res, 200, listPersonas());
   }],
 
   ["POST", /^\/api\/dont-remember$/, async (req, res) => {

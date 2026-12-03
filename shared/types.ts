@@ -156,6 +156,7 @@ export interface Config {
   dontRemember: Person[]; // no notes on these people
   refreshHours: number;
   wipeNotes: boolean; // delete all notes on people when a run ends
+  personas: Record<string, string>; // guild id, or "dm" for every DM → persona name
   memProvider: ProviderId; // writes the profiles and notes
   memModel: string;
   reasoning: Record<string, ReasoningLevel>; // "<provider>:<model>" → how much it thinks; unset = its own default
@@ -218,6 +219,19 @@ export interface MemoryScope extends Note {
   hours: number[];
   updatedAt: number; // 0 = never
   people: Note[];
+  self: SelfFact[]; // what the account said about itself there
+}
+
+/** Something the account said about itself, so it never contradicts itself. */
+export interface SelfFact {
+  text: string;
+  conflict: string | null; // how it contradicts the persona sheet, which wins: then it isn't given to the model
+}
+
+/** A persona sheet in data/personas/. */
+export interface Persona {
+  name: string;
+  text: string;
 }
 
 /** What a delete got rid of. */
@@ -232,6 +246,7 @@ export interface Wiped extends Deleted {
   servers: number; // and DMs
   people: number;
   drafts: number;
+  personas: number;
 }
 
 /** One message of a reply. */

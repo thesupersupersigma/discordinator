@@ -9,6 +9,17 @@ export const SERVER_SECTIONS: Record<string, [string, string]> = {
   rules: ["Rules", "rules and pinned info"],
 };
 
+// What a new persona sheet starts as. "Age range" and "Timezone" are read by the app; the rest goes to the model as written.
+export const PERSONA_TEMPLATE = `Nickname / vibe:
+Age range: (18+ or leave empty)
+Timezone: (like America/Chicago; the schedule uses it)
+Hobbies / games:
+Opinions:
+Backstory:
+Typing quirks:
+Never talks about:
+`;
+
 export const PERSON_SECTIONS: Record<string, [string, string]> = {
   into: ["Into", "what they talk about and like: games, hobbies, topics they bring up"],
   talks: ["How they talk", "slang, emoji, typical message length, humour"],

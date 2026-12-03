@@ -1,7 +1,7 @@
 import { NotebookText, RefreshCw, RotateCcw, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PERSON_SECTIONS, SERVER_SECTIONS } from "../../../shared/memory.ts";
-import type { AppState, MemoryScope, Note } from "../../../shared/types.ts";
+import type { AppState, MemoryScope, Note, SelfFact } from "../../../shared/types.ts";
 import { api, size } from "../api.ts";
 import { ModelPicker, ReasoningPicker } from "./ModelPicker.tsx";
 import { ProviderPicker, ProviderSetup } from "./Providers.tsx";
@@ -72,6 +72,7 @@ export function MemoryCard({ state, onState, set, keyRev }: { state: AppState; o
                 {s.hours.some(Boolean) && <Hours hours={s.hours} />}
               </>
             )}
+            {s.self.length > 0 && <SelfFacts facts={s.self} onSave={(facts) => act(async () => setScopes(await api.setSelf(s, facts)))()} />}
             {s.people.map((p) => (
               <details key={p.id} className="mem">
                 <summary>{p.name}</summary>
@@ -134,6 +135,30 @@ function Sections({ note, sections, onSave }: { note: Note; sections: Record<str
 function SectionText({ label, value, onSave }: { label: string; value: string; onSave: (text: string) => Promise<unknown> }) {
   const [text, setText] = useState(value);
   return <textarea rows={2} aria-label={label} placeholder="(nothing yet)" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} onBlur={() => text !== value && void onSave(text)} />;
+}
+
+/** What the account said about itself there. Editing one clears its conflict: you decided. Emptying one deletes it. */
+function SelfFacts({ facts, onSave }: { facts: SelfFact[]; onSave: (facts: SelfFact[]) => Promise<unknown> }) {
+  return (
+    <Field label="What it said about itself" hint="Given to the model next to the persona, so it doesn't contradict itself. One that contradicts the persona sheet isn't: the sheet wins.">
+      {facts.map((f, i) => (
+        <div key={`${i} ${f.text}`} className="stack">
+          <div className="exp-actions">
+            <FactText value={f.text} onSave={(text) => onSave(facts.map((x, j) => (j === i ? { text, conflict: null } : x)))} />
+            <button type="button" className="icon-btn" title="Delete" aria-label={`Delete “${f.text}”`} onClick={() => void onSave(facts.filter((_, j) => j !== i))}>
+              <Trash2 size={14} />
+            </button>
+          </div>
+          {f.conflict && <div className="hint">⚠ Contradicts the persona sheet ({f.conflict}), so the model doesn't get it.</div>}
+        </div>
+      ))}
+    </Field>
+  );
+}
+
+function FactText({ value, onSave }: { value: string; onSave: (text: string) => Promise<unknown> }) {
+  const [text, setText] = useState(value);
+  return <input aria-label="Fact" value={text} maxLength={300} onChange={(e) => setText(e.target.value)} onBlur={() => text !== value && void onSave(text)} />;
 }
 
 function Hours({ hours }: { hours: number[] }) {
